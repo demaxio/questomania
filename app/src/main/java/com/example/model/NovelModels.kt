@@ -51,13 +51,55 @@ enum class BackgroundAnimation(val labelRu: String) {
 enum class AssetKind(val labelRu: String) {
     BACKGROUND("Фон"),
     CHARACTER("Персонаж"),
-    AUDIO("Музыка");
+    AUDIO("Музыка"),
+    FONT("Шрифт");
 
     companion object {
         fun fromRaw(raw: String?): AssetKind =
             entries.firstOrNull { it.name == raw } ?: BACKGROUND
     }
 }
+
+@Keep
+enum class ZeroBgStyle(val labelRu: String) {
+    DARK("Тёмный фон"),
+    BLURRED_MENU("Размытый фон с меню");
+
+    companion object {
+        fun fromRaw(raw: String?): ZeroBgStyle =
+            entries.firstOrNull { it.name == raw } ?: BLURRED_MENU
+    }
+}
+
+@Keep
+enum class SpeakerNameMode(val labelRu: String) {
+    NORMAL("Обычное имя"),
+    HIDDEN_QUESTION("Скрыть (???)"),
+    CUSTOM("Псевдоним");
+
+    companion object {
+        fun fromRaw(raw: String?): SpeakerNameMode =
+            entries.firstOrNull { it.name == raw } ?: NORMAL
+    }
+}
+
+@Keep
+data class RichTextSpan(
+    val start: Int = 0,
+    val end: Int = 0,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val colorHex: String = ""
+)
+
+@Keep
+data class FontConfig(
+    val menuTitleFontId: String = "",
+    val menuDescFontId: String = "",
+    val menuItemsFontId: String = "",
+    val defaultSlideFontId: String = ""
+)
 
 @Keep
 enum class MusicPlayMode(val labelRu: String) {
@@ -190,6 +232,8 @@ data class HudConfig(
     val showHealthBar: Boolean = true,
     val showCharacterNames: Boolean = true,
     val showSceneCounter: Boolean = true,
+    val showSceneTitle: Boolean = true,
+    val showSceneTotalCount: Boolean = true,
     val typewriterSpeed: Int = 28, // ms per char, 0 = instant
     val dialogueBoxOpacity: Float = 0.9f
 )
@@ -197,6 +241,8 @@ data class HudConfig(
 @Keep
 data class ZeroScenesConfig(
     val menuEnabled: Boolean = false,
+    val showFrames: Boolean = true,
+    val bgStyle: ZeroBgStyle = ZeroBgStyle.BLURRED_MENU,
     val newGameEnabled: Boolean = true,
     val continueEnabled: Boolean = true,
     val helpEnabled: Boolean = true,
@@ -232,11 +278,17 @@ data class SceneNode(
     val sceneNumber: Int = 0, // Unique positive ID inside the project
     val title: String = "",
     val speakerId: String = "", // empty string = author narration (no name box)
+    val speakerNameMode: SpeakerNameMode = SpeakerNameMode.NORMAL,
+    val customSpeakerName: String = "",
+    val speakerColorOverrideHex: String = "",
     val text: String = "",
+    val textSpans: List<RichTextSpan> = emptyList(),
+    val slideFontId: String = "", // empty = project defaultSlideFontId
     val backgroundId: String = "",
     val backgroundAnim: BackgroundAnimation = BackgroundAnimation.FADE,
-    val musicId: String = "",
+    val musicId: String = "", // Cyclic/looping background track (or legacy track)
     val musicPlayMode: MusicPlayMode = MusicPlayMode.LOOP,
+    val onceMusicId: String = "", // Optional one-shot melody triggered 1s after scene starts
     val showStats: Boolean = true, // Per-scene checkbox controlling indicator overlay visibility
     val charactersOnStage: List<StageCharacter> = emptyList(),
     val choices: List<DialogueChoice> = emptyList(),
@@ -256,6 +308,8 @@ data class StoryProject(
     val startSceneId: String = "",
     val hudConfig: HudConfig = HudConfig(),
     val zeroScenes: ZeroScenesConfig = ZeroScenesConfig(),
+    val fontConfig: FontConfig = FontConfig(),
+    val customFonts: List<MediaAsset> = emptyList(),
     val stats: List<StatDef> = emptyList(),
     val characters: List<CharacterDef> = emptyList(),
     val backgrounds: List<MediaAsset> = emptyList(),

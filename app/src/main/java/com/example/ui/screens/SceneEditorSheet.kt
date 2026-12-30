@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -34,6 +35,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatClear
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -62,13 +67,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.MediaStoreManager
+import com.example.data.RICH_TEXT_COLORS
+import com.example.data.RichTextVisualTransformation
+import com.example.data.adjustSpansForTextEdit
+import com.example.data.applyStyleToRange
+import com.example.data.clearStylesInRange
 import com.example.data.computePredecessorStatHints
+import com.example.data.matchesSceneQuery
 import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
 import com.example.model.CharacterAnimation
@@ -78,6 +92,7 @@ import com.example.model.CharacterPosition
 import com.example.model.DialogueChoice
 import com.example.model.MusicPlayMode
 import com.example.model.SceneNode
+import com.example.model.SpeakerNameMode
 import com.example.model.StageCharacter
 import com.example.model.StatType
 import com.example.model.StoryProject
@@ -100,12 +115,17 @@ fun SceneEditorScreen(
 
     var sceneNumberInput by remember(initialScene.id) { mutableStateOf(initialScene.sceneNumber.toString()) }
     var title by remember(initialScene.id) { mutableStateOf(initialScene.title) }
-    var text by remember(initialScene.id) { mutableStateOf(initialScene.text) }
+    var textFieldValue by remember(initialScene.id) { mutableStateOf(TextFieldValue(initialScene.text)) }
+    var textSpans by remember(initialScene.id) { mutableStateOf(initialScene.textSpans) }
+    var slideFontId by remember(initialScene.id) { mutableStateOf(initialScene.slideFontId) }
     var speakerId by remember(initialScene.id) { mutableStateOf(initialScene.speakerId) }
+    var speakerNameMode by remember(initialScene.id) { mutableStateOf(initialScene.speakerNameMode) }
+    var customSpeakerName by remember(initialScene.id) { mutableStateOf(initialScene.customSpeakerName) }
+    var speakerColorOverrideHex by remember(initialScene.id) { mutableStateOf(initialScene.speakerColorOverrideHex) }
     var backgroundId by remember(initialScene.id) { mutableStateOf(initialScene.backgroundId) }
     var bgAnim by remember(initialScene.id) { mutableStateOf(initialScene.backgroundAnim) }
     var musicId by remember(initialScene.id) { mutableStateOf(initialScene.musicId) }
-    var musicPlayMode by remember(initialScene.id) { mutableStateOf(initialScene.musicPlayMode) }
+    var onceMusicId by remember(initialScene.id) { mutableStateOf(initialScene.onceMusicId) }
     var showStats by remember(initialScene.id) { mutableStateOf(initialScene.showStats) }
     var stage by remember(initialScene.id) { mutableStateOf(initialScene.charactersOnStage) }
     var choices by remember(initialScene.id) { mutableStateOf(initialScene.choices) }
@@ -113,27 +133,46 @@ fun SceneEditorScreen(
     var entryValues by remember(initialScene.id) { mutableStateOf(initialScene.entryStatValues) }
 
     var galleryPickerStageIdx by remember { mutableStateOf<Int?>(null) }
+    var showNextScenePicker by remember { mutableStateOf(false) }
+    var choicePickerIdx by remember { mutableStateOf<Int?>(null) }
 
     val parsedNum = sceneNumberInput.trim().toIntOrNull() ?: initialScene.sceneNumber
     val isDuplicateNumber = parsedNum > 0 && story.scenes.any { it.id != initialScene.id && it.sceneNumber == parsedNum }
     val isInvalidNumber = parsedNum <= 0
 
-    fun buildScene() = initialScene.copy(
-        sceneNumber = if (!isDuplicateNumber && !isInvalidNumber) parsedNum else initialScene.sceneNumber,
-        title = title.trim().ifBlank { "Сцена" }.take(120),
-        text = text.trim(),
-        speakerId = speakerId,
-        backgroundId = backgroundId,
-        backgroundAnim = bgAnim,
-        musicId = musicId,
-        musicPlayMode = musicPlayMode,
-        showStats = showStats,
-        charactersOnStage = stage,
-        choices = choices,
-        nextSceneId = nextSceneId,
-        entryStatEffects = emptyMap(),
-        entryStatValues = entryValues.filterValues { it.isNotBlank() }
-    )
+    fun buildScene(): SceneNode {
+        val rawText = textFieldValue.text
+        val trimmedStart = rawText.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val trimmedText = rawText.trim()
+        val shiftedSpans = if (trimmedText.isEmpty()) emptyList()
+        else textSpans.mapNotNull { sp ->
+            val s = (sp.start - trimmedStart).coerceIn(0, trimmedText.length)
+            val e = (sp.end - trimmedStart).coerceIn(0, trimmedText.length)
+            if (s < e) sp.copy(start = s, end = e) else null
+        }
+        return initialScene.copy(
+            sceneNumber = if (!isDuplicateNumber && !isInvalidNumber) parsedNum else initialScene.sceneNumber,
+            title = title.trim().ifBlank { "Сцена" }.take(120),
+            text = trimmedText,
+            textSpans = shiftedSpans,
+            slideFontId = slideFontId,
+            speakerId = speakerId,
+            speakerNameMode = speakerNameMode,
+            customSpeakerName = customSpeakerName.trim().take(48),
+            speakerColorOverrideHex = speakerColorOverrideHex,
+            backgroundId = backgroundId,
+            backgroundAnim = bgAnim,
+            musicId = musicId,
+            musicPlayMode = MusicPlayMode.LOOP,
+            onceMusicId = onceMusicId,
+            showStats = showStats,
+            charactersOnStage = stage,
+            choices = choices,
+            nextSceneId = nextSceneId,
+            entryStatEffects = emptyMap(),
+            entryStatValues = entryValues.filterValues { it.isNotBlank() }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -295,10 +334,205 @@ fun SceneEditorScreen(
                             )
                         }
                     }
+
                     Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Отображение имени на слайде:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SpeakerNameMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = speakerNameMode == mode,
+                                onClick = { speakerNameMode = mode },
+                                label = { Text(mode.labelRu) }
+                            )
+                        }
+                    }
+                    if (speakerNameMode == SpeakerNameMode.CUSTOM) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = customSpeakerName,
+                            onValueChange = { customSpeakerName = it.take(48) },
+                            label = { Text("Псевдо-имя для этого слайда") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Цвет имени на слайде:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = speakerColorOverrideHex.isBlank(),
+                            onClick = { speakerColorOverrideHex = "" },
+                            label = { Text("Авто") }
+                        )
+                        RICH_TEXT_COLORS.forEach { sw ->
+                            val selected = speakerColorOverrideHex.equals(sw.hex, ignoreCase = true)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { speakerColorOverrideHex = sw.hex }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(parseHexColor(sw.hex))
+                                ) {
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (sw.hex.equals("#FFFFFF", true) || sw.hex.equals("#FACC15", true)) Color.Black else Color.White
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Rich-text formatting toolbar
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Форматирование (выделите текст в поле ниже):",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    val selStart = minOf(textFieldValue.selection.start, textFieldValue.selection.end)
+                    val selEnd = maxOf(textFieldValue.selection.start, textFieldValue.selection.end)
+                    val hasSelection = selEnd > selStart
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        if (hasSelection) {
+                                            textSpans = applyStyleToRange(
+                                                textFieldValue.text.length, textSpans, selStart, selEnd, toggleBold = true
+                                            )
+                                        }
+                                    },
+                                    enabled = hasSelection,
+                                    modifier = Modifier.testTag("rich_bold_button")
+                                ) {
+                                    Icon(Icons.Rounded.FormatBold, contentDescription = "Жирный")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (hasSelection) {
+                                            textSpans = applyStyleToRange(
+                                                textFieldValue.text.length, textSpans, selStart, selEnd, toggleItalic = true
+                                            )
+                                        }
+                                    },
+                                    enabled = hasSelection,
+                                    modifier = Modifier.testTag("rich_italic_button")
+                                ) {
+                                    Icon(Icons.Rounded.FormatItalic, contentDescription = "Курсив")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (hasSelection) {
+                                            textSpans = applyStyleToRange(
+                                                textFieldValue.text.length, textSpans, selStart, selEnd, toggleUnderline = true
+                                            )
+                                        }
+                                    },
+                                    enabled = hasSelection,
+                                    modifier = Modifier.testTag("rich_underline_button")
+                                ) {
+                                    Icon(Icons.Rounded.FormatUnderlined, contentDescription = "Подчёркнутый")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (hasSelection) {
+                                            textSpans = clearStylesInRange(
+                                                textFieldValue.text.length, textSpans, selStart, selEnd
+                                            )
+                                        }
+                                    },
+                                    enabled = hasSelection,
+                                    modifier = Modifier.testTag("rich_clear_button")
+                                ) {
+                                    Icon(Icons.Rounded.FormatClear, contentDescription = "Сбросить стиль")
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RICH_TEXT_COLORS.forEach { sw ->
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = hasSelection) {
+                                        textSpans = applyStyleToRange(
+                                            textFieldValue.text.length, textSpans, selStart, selEnd, setColorHex = sw.hex
+                                        )
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(parseHexColor(sw.hex).copy(alpha = if (hasSelection) 1f else 0.42f))
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    val richVisual = remember(textSpans) { RichTextVisualTransformation(textSpans) }
                     OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
+                        value = textFieldValue,
+                        onValueChange = { next ->
+                            if (next.text != textFieldValue.text) {
+                                textSpans = adjustSpansForTextEdit(textFieldValue.text, next.text, textSpans)
+                            }
+                            textFieldValue = next
+                        },
+                        visualTransformation = richVisual,
                         label = { Text("Реплика или повествование") },
                         minLines = 3,
                         maxLines = 8,
@@ -306,6 +540,33 @@ fun SceneEditorScreen(
                             .fillMaxWidth()
                             .testTag("scene_text_input")
                     )
+
+                    if (story.customFonts.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Шрифт текста для этого слайда:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = slideFontId.isBlank(),
+                                onClick = { slideFontId = "" },
+                                label = { Text("По умолчанию") }
+                            )
+                            story.customFonts.forEach { f ->
+                                FilterChip(
+                                    selected = slideFontId == f.id,
+                                    onClick = { slideFontId = f.id },
+                                    label = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
+                    }
 
                     if (story.stats.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
@@ -325,7 +586,10 @@ fun SceneEditorScreen(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.primaryContainer,
                                     modifier = Modifier.clickable {
-                                        text = if (text.isEmpty() || text.endsWith(" ")) "$text$token" else "$text $token"
+                                        val cur = textFieldValue.text
+                                        val inserted = if (cur.isEmpty() || cur.endsWith(" ")) "$cur$token" else "$cur $token"
+                                        textSpans = adjustSpansForTextEdit(cur, inserted, textSpans)
+                                        textFieldValue = TextFieldValue(inserted, TextRange(inserted.length))
                                     }
                                 ) {
                                     Text(
@@ -410,9 +674,20 @@ fun SceneEditorScreen(
                 }
             }
 
-            // 3. Music Track & Play Mode (Once / Loop)
+            // 3. Dual Music Channels (1 cyclic + 1 one-shot after 1s)
             item {
                 EditorCard(title = "Музыка в сцене") {
+                    Text(
+                        text = "Можно включить одновременно 1 цикличный фон и 1 разовую мелодию (сработает через 1 секунду после запуска сцены).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Repeat, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("Цикличная музыка (фон):", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -433,29 +708,31 @@ fun SceneEditorScreen(
                             )
                         }
                     }
-                    if (musicId.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = "Режим воспроизведения:",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.RepeatOne, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
+                        Text("Разовая мелодия (через 1 сек.):", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = onceMusicId.isBlank(),
+                            onClick = { onceMusicId = "" },
+                            label = { Text("Нет") }
                         )
-                        Spacer(Modifier.height(6.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            MusicPlayMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = musicPlayMode == mode,
-                                    onClick = { musicPlayMode = mode },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (mode == MusicPlayMode.LOOP) Icons.Rounded.Repeat else Icons.Rounded.RepeatOne,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = { Text(mode.labelRu) }
-                                )
-                            }
+                        story.audioTracks.forEach { tr ->
+                            FilterChip(
+                                selected = onceMusicId == tr.id,
+                                onClick = { onceMusicId = tr.id },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(tr.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            )
                         }
                     }
                 }
@@ -720,22 +997,22 @@ fun SceneEditorScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    val nextTargetScene = story.scenes.firstOrNull { it.id == nextSceneId }
+                    OutlinedButton(
+                        onClick = { showNextScenePicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pick_next_scene_button")
                     ) {
-                        FilterChip(
-                            selected = nextSceneId.isBlank(),
-                            onClick = { nextSceneId = "" },
-                            label = { Text("Финал") }
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (nextTargetScene != null) "#${nextTargetScene.sceneNumber} ${nextTargetScene.title}" else "Финал (выбрать сцену…)",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        story.scenes.filterNot { it.id == initialScene.id }.forEach { other ->
-                            FilterChip(
-                                selected = nextSceneId == other.id,
-                                onClick = { nextSceneId = other.id },
-                                label = { Text("#${other.sceneNumber} ${other.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
-                        }
                     }
 
                     Spacer(Modifier.height(14.dp))
@@ -816,21 +1093,21 @@ fun SceneEditorScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Spacer(Modifier.height(4.dp))
+                                val targetScene = story.scenes.firstOrNull { it.id == ch.targetSceneId }
+                                OutlinedButton(
+                                    onClick = { choicePickerIdx = idx },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    story.scenes.filterNot { it.id == initialScene.id }.forEach { target ->
-                                        FilterChip(
-                                            selected = ch.targetSceneId == target.id,
-                                            onClick = {
-                                                choices = choices.toMutableList().also {
-                                                    it[idx] = ch.copy(targetSceneId = target.id)
-                                                }
-                                            },
-                                            label = { Text("#${target.sceneNumber} ${target.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                                        )
-                                    }
+                                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (targetScene != null) "#${targetScene.sceneNumber} ${targetScene.title}" else "Найти и выбрать сцену…",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
@@ -862,6 +1139,181 @@ fun SceneEditorScreen(
             galleryPickerStageIdx = null
         }
     }
+
+    if (showNextScenePicker) {
+        ScenePickerDialog(
+            title = "Следующая сцена",
+            scenes = story.scenes.filterNot { it.id == initialScene.id },
+            selectedSceneId = nextSceneId,
+            allowNone = true,
+            noneLabel = "Финал (нет перехода)",
+            onSelect = { chosenId ->
+                nextSceneId = chosenId
+                showNextScenePicker = false
+            },
+            onDismiss = { showNextScenePicker = false }
+        )
+    }
+
+    choicePickerIdx?.let { idx ->
+        val ch = choices.getOrNull(idx)
+        if (ch != null) {
+            ScenePickerDialog(
+                title = "Куда ведёт выбор",
+                scenes = story.scenes.filterNot { it.id == initialScene.id },
+                selectedSceneId = ch.targetSceneId,
+                allowNone = false,
+                noneLabel = "",
+                onSelect = { chosenId ->
+                    choices = choices.toMutableList().also {
+                        it[idx] = ch.copy(targetSceneId = chosenId)
+                    }
+                    choicePickerIdx = null
+                },
+                onDismiss = { choicePickerIdx = null }
+            )
+        } else {
+            choicePickerIdx = null
+        }
+    }
+}
+
+@Composable
+private fun ScenePickerDialog(
+    title: String,
+    scenes: List<SceneNode>,
+    selectedSceneId: String,
+    allowNone: Boolean,
+    noneLabel: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(scenes, query) {
+        if (query.isBlank()) scenes else scenes.filter { matchesSceneQuery(it, query) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Поиск по #ID, названию или тексту…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (allowNone && query.isBlank()) {
+                        item(key = "__none__") {
+                            val isSelected = selectedSceneId.isBlank()
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    if (isSelected) 2.dp else 1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect("") }
+                            ) {
+                                Text(
+                                    text = noneLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+                    items(filtered, key = { it.id }) { sc ->
+                        val isSelected = sc.id == selectedSceneId
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                if (isSelected) 2.dp else 1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(sc.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "#${sc.sceneNumber}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = sc.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (sc.text.isNotBlank()) {
+                                        Text(
+                                            text = sc.text,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Выбрано", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        item {
+                            Text(
+                                text = "Сцены не найдены.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
 }
 
 @Composable

@@ -62,10 +62,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,14 +80,18 @@ import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.data.MediaStoreManager
+import com.example.data.buildRichAnnotatedString
+import com.example.data.interpolateTextWithSpans
 import com.example.data.interpolateVariables
 import com.example.model.AssetKind
 import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
 import com.example.model.CloudSaveSlot
 import com.example.model.DialogueChoice
+import com.example.model.SpeakerNameMode
 import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.ZeroBgStyle
 import com.example.ui.components.AnimatedCharacterSprite
 import com.example.ui.components.AnimatedStageBackground
 import com.example.ui.components.StoryImage
@@ -120,11 +126,29 @@ fun PlayerScreen(
         }
     }
 
+    // Resolve custom TTF fonts from story.customFonts
+    val fontFamilyForId: (String) -> FontFamily? = { fontId ->
+        if (fontId.isBlank()) null
+        else story.customFonts.firstOrNull { it.id == fontId }?.let { mediaStore.loadFontFamily(it.assetKey) }
+    }
+    val menuTitleFont = remember(story.fontConfig.menuTitleFontId, story.customFonts) {
+        fontFamilyForId(story.fontConfig.menuTitleFontId)
+    }
+    val menuDescFont = remember(story.fontConfig.menuDescFontId, story.customFonts) {
+        fontFamilyForId(story.fontConfig.menuDescFontId)
+    }
+    val menuItemsFont = remember(story.fontConfig.menuItemsFontId, story.customFonts) {
+        fontFamilyForId(story.fontConfig.menuItemsFontId)
+    }
+
     // Zero scenes (Menu / Help / Authors)
     if (playback.zeroScreen == ZeroScreenMode.MENU) {
         ZeroMenuOverlay(
             story = story,
             mediaStore = mediaStore,
+            titleFont = menuTitleFont,
+            descFont = menuDescFont,
+            itemsFont = menuItemsFont,
             onNewGame = onStartNewGameFromMenu,
             onContinue = onOpenSavesFromMenu,
             onHelp = { onSetZeroScreen(ZeroScreenMode.HELP) },
@@ -135,16 +159,26 @@ fun PlayerScreen(
     }
     if (playback.zeroScreen == ZeroScreenMode.HELP) {
         ZeroInfoSubScene(
+            story = story,
+            mediaStore = mediaStore,
             title = story.zeroScenes.helpTitle.ifBlank { "Помощь" },
             body = story.zeroScenes.helpText,
+            titleFont = menuTitleFont,
+            bodyFont = menuDescFont,
+            buttonFont = menuItemsFont,
             onBack = { onSetZeroScreen(ZeroScreenMode.MENU) }
         )
         return
     }
     if (playback.zeroScreen == ZeroScreenMode.AUTHORS) {
         ZeroInfoSubScene(
+            story = story,
+            mediaStore = mediaStore,
             title = story.zeroScenes.authorsTitle.ifBlank { "Авторы" },
             body = story.zeroScenes.authorsText,
+            titleFont = menuTitleFont,
+            bodyFont = menuDescFont,
+            buttonFont = menuItemsFont,
             onBack = { onSetZeroScreen(ZeroScreenMode.MENU) }
         )
         return
@@ -158,11 +192,33 @@ fun PlayerScreen(
         ?: story.coverKey
 
     val speaker = story.characters.firstOrNull { it.id == scene.speakerId }
-    val showSpeakerBadge = story.hudConfig.showCharacterNames && speaker != null
+    val resolvedSpeakerName = when (scene.speakerNameMode) {
+        SpeakerNameMode.HIDDEN_QUESTION -> "???"
+        SpeakerNameMode.CUSTOM -> scene.customSpeakerName.trim().ifBlank { "???" }
+        SpeakerNameMode.NORMAL -> speaker?.name.orEmpty()
+    }
+    val showSpeakerBadge = story.hudConfig.showCharacterNames && resolvedSpeakerName.isNotBlank()
+    val speakerBadgeColor = when {
+        scene.speakerColorOverrideHex.isNotBlank() -> parseHexColor(scene.speakerColorOverrideHex)
+        speaker != null -> parseHexColor(speaker.accentColorHex)
+        else -> MaterialTheme.colorScheme.primary
+    }
 
-    // Interpolate $varName tokens in dialogue text
-    val fullText = remember(scene.id, scene.text, playback.statValues, playback.statTextValues, story.stats) {
-        interpolateVariables(scene.text, story.stats, playback.statValues, playback.statTextValues)
+    val activeSlideFontId = scene.slideFontId.ifBlank { story.fontConfig.defaultSlideFontId }
+    val slideFont = remember(activeSlideFontId, story.customFonts) {
+        fontFamilyForId(activeSlideFontId)
+    }
+
+    // Interpolate $varName tokens while preserving rich-text spans
+    val (fullText, resolvedSpans) = remember(
+        scene.id,
+        scene.text,
+        scene.textSpans,
+        playback.statValues,
+        playback.statTextValues,
+        story.stats
+    ) {
+        interpolateTextWithSpans(scene.text, scene.textSpans, story.stats, playback.statValues, playback.statTextValues)
     }
     var revealedChars by remember(scene.id, fullText) { mutableIntStateOf(0) }
     val speedMs = story.hudConfig.typewriterSpeed
@@ -180,7 +236,9 @@ fun PlayerScreen(
     }
 
     val isTypingComplete = revealedChars >= fullText.length
-    val visibleText = fullText.take(revealedChars)
+    val visibleAnnotatedText = remember(fullText, resolvedSpans, revealedChars) {
+        buildRichAnnotatedString(fullText, resolvedSpans, revealedChars)
+    }
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
@@ -303,8 +361,13 @@ fun PlayerScreen(
                         if (story.hudConfig.showSceneCounter) {
                             val idx = (story.scenes.indexOfFirst { it.id == scene.id } + 1).coerceAtLeast(1)
                             val numLabel = if (scene.sceneNumber > 0) "#${scene.sceneNumber}" else "$idx"
+                            val counterText = if (story.hudConfig.showSceneTotalCount) {
+                                "$numLabel • $idx/${story.scenes.size}"
+                            } else {
+                                numLabel
+                            }
                             Text(
-                                text = "$numLabel • $idx/${story.scenes.size}",
+                                text = counterText,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(end = 14.dp)
@@ -520,7 +583,7 @@ fun PlayerScreen(
                     border = BorderStroke(
                         1.dp,
                         if (showSpeakerBadge) {
-                            parseHexColor(speaker.accentColorHex).copy(alpha = 0.55f)
+                            speakerBadgeColor.copy(alpha = 0.55f)
                         } else {
                             MaterialTheme.colorScheme.outlineVariant
                         }
@@ -538,13 +601,14 @@ fun PlayerScreen(
                             bottom = 14.dp
                         )
                     ) {
+                        val baseDialogueStyle = if (showSpeakerBadge) {
+                            MaterialTheme.typography.bodyLarge
+                        } else {
+                            MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic)
+                        }
                         Text(
-                            text = visibleText,
-                            style = if (showSpeakerBadge) {
-                                MaterialTheme.typography.bodyLarge
-                            } else {
-                                MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic)
-                            },
+                            text = visibleAnnotatedText,
+                            style = if (slideFont != null) baseDialogueStyle.copy(fontFamily = slideFont) else baseDialogueStyle,
                             color = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -554,14 +618,18 @@ fun PlayerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = scene.title,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            if (story.hudConfig.showSceneTitle) {
+                                Text(
+                                    text = scene.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                             when {
                                 !isTypingComplete -> {
                                     Text(
@@ -620,35 +688,23 @@ fun PlayerScreen(
                     }
                 }
 
-                // Floating Speaker Name Plaque (omitted for author narration!)
+                // Floating Speaker Name Plaque (no dot next to name!)
                 if (showSpeakerBadge) {
-                    val badgeColor = parseHexColor(speaker.accentColorHex)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.5.dp, badgeColor),
+                        border = BorderStroke(1.5.dp, speakerBadgeColor),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(start = 18.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(badgeColor)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = speaker.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = badgeColor,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Text(
+                            text = resolvedSpeakerName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = speakerBadgeColor,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
@@ -822,6 +878,9 @@ private fun SceneHistoryDialog(
 private fun ZeroMenuOverlay(
     story: StoryProject,
     mediaStore: MediaStoreManager,
+    titleFont: FontFamily?,
+    descFont: FontFamily?,
+    itemsFont: FontFamily?,
     onNewGame: () -> Unit,
     onContinue: () -> Unit,
     onHelp: () -> Unit,
@@ -829,29 +888,54 @@ private fun ZeroMenuOverlay(
     onClose: () -> Unit
 ) {
     val cfg = story.zeroScenes
+    val useBlurredBg = cfg.bgStyle == ZeroBgStyle.BLURRED_MENU
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(Color(0xFF0E0B1A))
     ) {
-        StoryImage(
-            assetKey = story.coverKey,
-            kind = AssetKind.BACKGROUND,
-            mediaStore = mediaStore,
-            contentDescription = story.title,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0xAA0E0B1A),
-                        0.45f to Color(0xC80E0B1A),
-                        1f to Color(0xF50E0B1A)
+        if (useBlurredBg) {
+            StoryImage(
+                assetKey = story.coverKey,
+                kind = AssetKind.BACKGROUND,
+                mediaStore = mediaStore,
+                contentDescription = story.title,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .blur(18.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0x990E0B1A),
+                            0.5f to Color(0xC00E0B1A),
+                            1f to Color(0xE80E0B1A)
+                        )
                     )
-                )
-        )
+            )
+        } else {
+            StoryImage(
+                assetKey = story.coverKey,
+                kind = AssetKind.BACKGROUND,
+                mediaStore = mediaStore,
+                contentDescription = story.title,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0xCC0E0B1A),
+                            0.45f to Color(0xDC0E0B1A),
+                            1f to Color(0xFA0E0B1A)
+                        )
+                    )
+            )
+        }
+
         IconButton(
             onClick = onClose,
             modifier = Modifier
@@ -865,97 +949,114 @@ private fun ZeroMenuOverlay(
                 tint = Color.White
             )
         }
-        Column(
+
+        val menuContent: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(if (cfg.showFrames) 22.dp else 0.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = story.title,
+                    style = MaterialTheme.typography.headlineLarge.let {
+                        if (titleFont != null) it.copy(fontFamily = titleFont) else it
+                    },
+                    color = Color.White,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                if (story.synopsis.isNotBlank()) {
+                    Text(
+                        text = story.synopsis,
+                        style = MaterialTheme.typography.bodyMedium.let {
+                            if (descFont != null) it.copy(fontFamily = descFont) else it
+                        },
+                        color = Color.White.copy(alpha = 0.85f),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                val itemLabelStyle = MaterialTheme.typography.titleSmall.let {
+                    if (itemsFont != null) it.copy(fontFamily = itemsFont) else it
+                }
+                if (cfg.newGameEnabled) {
+                    Button(
+                        onClick = onNewGame,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("zero_menu_new_game")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Новая игра", style = itemLabelStyle, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (cfg.continueEnabled) {
+                    OutlinedButton(
+                        onClick = onContinue,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("zero_menu_continue")
+                    ) {
+                        Icon(Icons.Rounded.Bookmark, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Продолжить", style = itemLabelStyle)
+                    }
+                }
+                if (cfg.helpEnabled) {
+                    OutlinedButton(
+                        onClick = onHelp,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("zero_menu_help")
+                    ) {
+                        Icon(Icons.Rounded.HelpOutline, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(cfg.helpTitle.ifBlank { "Помощь" }, style = itemLabelStyle)
+                    }
+                }
+                if (cfg.authorsEnabled) {
+                    OutlinedButton(
+                        onClick = onAuthors,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("zero_menu_authors")
+                    ) {
+                        Icon(Icons.Rounded.Info, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(cfg.authorsTitle.ifBlank { "Авторы" }, style = itemLabelStyle)
+                    }
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
                 .widthIn(max = 420.dp)
-                .padding(horizontal = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 24.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-            ) {
-                Text(
-                    text = "МЕНЮ ПРОЕКТА",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-            Text(
-                text = story.title,
-                style = MaterialTheme.typography.headlineLarge,
-                color = Color.White,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-            if (story.synopsis.isNotBlank()) {
-                Text(
-                    text = story.synopsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.8f),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            if (cfg.newGameEnabled) {
-                Button(
-                    onClick = onNewGame,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("zero_menu_new_game")
+            if (cfg.showFrames) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Новая игра", fontWeight = FontWeight.Bold)
+                    menuContent()
                 }
-            }
-            if (cfg.continueEnabled) {
-                OutlinedButton(
-                    onClick = onContinue,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("zero_menu_continue")
-                ) {
-                    Icon(Icons.Rounded.Bookmark, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Продолжить")
-                }
-            }
-            if (cfg.helpEnabled) {
-                OutlinedButton(
-                    onClick = onHelp,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("zero_menu_help")
-                ) {
-                    Icon(Icons.Rounded.HelpOutline, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(cfg.helpTitle.ifBlank { "Помощь" })
-                }
-            }
-            if (cfg.authorsEnabled) {
-                OutlinedButton(
-                    onClick = onAuthors,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("zero_menu_authors")
-                ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(cfg.authorsTitle.ifBlank { "Авторы" })
-                }
+            } else {
+                menuContent()
             }
         }
     }
@@ -963,56 +1064,113 @@ private fun ZeroMenuOverlay(
 
 @Composable
 private fun ZeroInfoSubScene(
+    story: StoryProject,
+    mediaStore: MediaStoreManager,
     title: String,
     body: String,
+    titleFont: FontFamily?,
+    bodyFont: FontFamily?,
+    buttonFont: FontFamily?,
     onBack: () -> Unit
 ) {
-    Column(
+    val cfg = story.zeroScenes
+    val useBlurredBg = cfg.bgStyle == ZeroBgStyle.BLURRED_MENU
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(24.dp)
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.height(16.dp))
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            Column(
+        if (useBlurredBg) {
+            StoryImage(
+                assetKey = story.coverKey,
+                kind = AssetKind.BACKGROUND,
+                mediaStore = mediaStore,
+                contentDescription = null,
                 modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
+                    .fillMaxSize()
+                    .blur(22.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xC80E0B1A))
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(24.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineMedium.let {
+                    if (titleFont != null) it.copy(fontFamily = titleFont) else it
+                },
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(16.dp))
+            val bodyStyle = MaterialTheme.typography.bodyLarge.let {
+                if (bodyFont != null) it.copy(fontFamily = bodyFont) else it
+            }
+            if (cfg.showFrames) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = if (useBlurredBg) 0.78f else 1f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp)
+                    ) {
+                        Text(
+                            text = body.ifBlank { "Текст пока не добавлен." },
+                            style = bodyStyle,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp)
+                ) {
+                    Text(
+                        text = body.ifBlank { "Текст пока не добавлен." },
+                        style = bodyStyle,
+                        color = if (useBlurredBg) Color.White else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onBack,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("zero_subscene_back")
             ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = body.ifBlank { "Текст пока не добавлен." },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = "Назад",
+                    style = MaterialTheme.typography.titleSmall.let {
+                        if (buttonFont != null) it.copy(fontFamily = buttonFont) else it
+                    },
+                    fontWeight = FontWeight.Bold
                 )
             }
-        }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = onBack,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .testTag("zero_subscene_back")
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Назад", fontWeight = FontWeight.Bold)
         }
     }
 }

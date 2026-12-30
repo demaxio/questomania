@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Search
@@ -84,6 +85,7 @@ fun CharacterGalleryScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var editingImage by remember { mutableStateOf<CharacterImageItem?>(null) }
+    var croppingImage by remember { mutableStateOf<CharacterImageItem?>(null) }
     val gallery = character.effectiveGallery()
     val filtered = remember(gallery, searchQuery) {
         val q = searchQuery.trim().lowercase()
@@ -95,6 +97,37 @@ fun CharacterGalleryScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) onAddImageFromUri(uri)
+    }
+
+    croppingImage?.let { target ->
+        ImageCropEditorScreen(
+            assetKey = target.imageKey,
+            imageName = target.name,
+            kind = AssetKind.CHARACTER,
+            mediaStore = mediaStore,
+            onSaved = { newKey, saveAsNew ->
+                val updatedList = if (saveAsNew) {
+                    val copyItem = target.copy(
+                        id = "img_${System.currentTimeMillis() % 1000000}",
+                        name = "${target.name} (обрезка)".take(40),
+                        imageKey = newKey
+                    )
+                    gallery + copyItem
+                } else {
+                    gallery.map { if (it.id == target.id) it.copy(imageKey = newKey) else it }
+                }
+                onUpdateCharacter(
+                    character.copy(
+                        portraitKey = updatedList.firstOrNull()?.imageKey ?: character.portraitKey,
+                        images = updatedList
+                    )
+                )
+                croppingImage = null
+                editingImage = if (saveAsNew) null else target.copy(imageKey = newKey)
+            },
+            onBack = { croppingImage = null }
+        )
+        return
     }
 
     Column(
@@ -279,6 +312,9 @@ fun CharacterGalleryScreen(
         CharacterImageSettingsDialog(
             initial = item,
             mediaStore = mediaStore,
+            onOpenCropEditor = {
+                croppingImage = item
+            },
             onSave = { updated ->
                 val nextList = gallery.map { if (it.id == updated.id) updated else it }
                 onUpdateCharacter(
@@ -298,6 +334,7 @@ fun CharacterGalleryScreen(
 private fun CharacterImageSettingsDialog(
     initial: CharacterImageItem,
     mediaStore: MediaStoreManager,
+    onOpenCropEditor: () -> Unit,
     onSave: (CharacterImageItem) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -343,6 +380,17 @@ private fun CharacterImageSettingsDialog(
                             mediaStore = mediaStore,
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = onOpenCropEditor,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Редактор обрезки и отражения")
                     }
                 }
                 item {

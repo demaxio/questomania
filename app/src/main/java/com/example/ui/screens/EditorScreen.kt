@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -86,12 +87,14 @@ import com.example.data.matchesSceneQuery
 import com.example.model.AssetKind
 import com.example.model.CharacterDef
 import com.example.model.CharacterImageItem
+import com.example.model.FontConfig
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
 import com.example.model.StatDef
 import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.ZeroBgStyle
 import com.example.model.ZeroScenesConfig
 import com.example.ui.components.StoryImage
 import com.example.ui.components.parseHexColor
@@ -120,6 +123,7 @@ fun EditorScreen(
     onDeleteStat: (String) -> Unit,
     onUpdateHudConfig: (HudConfig) -> Unit,
     onUpdateZeroScenes: (ZeroScenesConfig) -> Unit = {},
+    onUpdateFontConfig: (FontConfig) -> Unit = {},
     onImportAsset: (Uri, AssetKind, String?) -> Unit,
     onDeleteAsset: (MediaAsset) -> Unit,
     onPreviewAudio: (String) -> Unit,
@@ -157,6 +161,12 @@ fun EditorScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onImportAsset(uri, AssetKind.AUDIO, null)
+    }
+
+    val fontPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportAsset(uri, AssetKind.FONT, null)
     }
 
     Column(
@@ -271,6 +281,13 @@ fun EditorScreen(
                 story = story,
                 onUpdateHudConfig = onUpdateHudConfig,
                 onUpdateZeroScenes = onUpdateZeroScenes,
+                onUpdateFontConfig = onUpdateFontConfig,
+                onImportFont = {
+                    fontPicker.launch(
+                        arrayOf("font/ttf", "application/x-font-ttf", "font/otf", "application/octet-stream", "*/*")
+                    )
+                },
+                onDeleteFont = onDeleteAsset,
                 onUpsertStat = onUpsertStat,
                 onDeleteStat = onDeleteStat
             )
@@ -486,9 +503,15 @@ private fun ScenesTab(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            if (scene.musicId.isNotBlank()) {
+                            if (scene.musicId.isNotBlank() || scene.onceMusicId.isNotBlank()) {
+                                val label = when {
+                                    scene.musicId.isNotBlank() && scene.onceMusicId.isNotBlank() -> "♪ цикл + разово"
+                                    scene.onceMusicId.isNotBlank() -> "♪ разово"
+                                    scene.musicPlayMode == MusicPlayMode.ONCE -> "♪ разово"
+                                    else -> "♪ цикл"
+                                }
                                 Text(
-                                    text = if (scene.musicPlayMode == MusicPlayMode.ONCE) "♪ разово" else "♪ цикл",
+                                    text = label,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -818,12 +841,18 @@ private fun MediaTab(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Рекомендуемый формат фонов для телефона: вертикальный 9:16 (например 1080×1920), для обложки проекта — квадрат 1:1 (1024×1024).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(12.dp)
-                )
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Фоны для телефона: вертикальный 9:16 (1080×1920), обложка — квадрат 1:1 (1024×1024).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Форматы музыки: MP3, OGG, WAV, M4A (рекомендуем MP3 или OGG до 5 МБ).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
             }
         }
 
@@ -975,11 +1004,15 @@ private fun HudAndStatsTab(
     story: StoryProject,
     onUpdateHudConfig: (HudConfig) -> Unit,
     onUpdateZeroScenes: (ZeroScenesConfig) -> Unit,
+    onUpdateFontConfig: (FontConfig) -> Unit,
+    onImportFont: () -> Unit,
+    onDeleteFont: (MediaAsset) -> Unit,
     onUpsertStat: (StatDef) -> Unit,
     onDeleteStat: (String) -> Unit
 ) {
     val cfg = story.hudConfig
     val zero = story.zeroScenes
+    val fonts = story.fontConfig
     var editingStat by remember { mutableStateOf<StatDef?>(null) }
 
     LazyColumn(
@@ -1010,6 +1043,14 @@ private fun HudAndStatsTab(
                     }
                     HudSwitchRow("Показывать номер сцены (#ID)", cfg.showSceneCounter) {
                         onUpdateHudConfig(cfg.copy(showSceneCounter = it))
+                    }
+                    if (cfg.showSceneCounter) {
+                        HudSwitchRow("Показывать общее количество сцен", cfg.showSceneTotalCount) {
+                            onUpdateHudConfig(cfg.copy(showSceneTotalCount = it))
+                        }
+                    }
+                    HudSwitchRow("Показывать название сцены в окне", cfg.showSceneTitle) {
+                        onUpdateHudConfig(cfg.copy(showSceneTitle = it))
                     }
                     Column {
                         Text(
@@ -1061,6 +1102,23 @@ private fun HudAndStatsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        HudSwitchRow("Показывать рамки в меню и подсценах", zero.showFrames) {
+                            onUpdateZeroScenes(zero.copy(showFrames = it))
+                        }
+                        Text(
+                            text = "Фон нулевых подкадров:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ZeroBgStyle.entries.forEach { style ->
+                                FilterChip(
+                                    selected = zero.bgStyle == style,
+                                    onClick = { onUpdateZeroScenes(zero.copy(bgStyle = style)) },
+                                    label = { Text(style.labelRu) }
+                                )
+                            }
+                        }
                         HudSwitchRow("Пункт «Новая игра» (старт с 1-й сцены)", zero.newGameEnabled) {
                             onUpdateZeroScenes(zero.copy(newGameEnabled = it))
                         }
@@ -1108,6 +1166,102 @@ private fun HudAndStatsTab(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // 2b. Custom TTF Fonts Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Шрифты (.ttf) (${story.customFonts.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        OutlinedButton(
+                            onClick = onImportFont,
+                            modifier = Modifier.testTag("import_font_button")
+                        ) {
+                            Icon(Icons.Rounded.FontDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Загрузить TTF", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Text(
+                        text = "Импортируйте свои шрифты в формате .ttf, чтобы выбрать их для меню и текста слайдов.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (story.customFonts.isNotEmpty()) {
+                        story.customFonts.forEach { font ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.FontDownload,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = font.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { onDeleteFont(font) }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Удалить шрифт",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    FontRoleSelectorRow(
+                        label = "Название проекта в меню:",
+                        selectedFontId = fonts.menuTitleFontId,
+                        fonts = story.customFonts,
+                        onSelect = { onUpdateFontConfig(fonts.copy(menuTitleFontId = it)) }
+                    )
+                    FontRoleSelectorRow(
+                        label = "Описание проекта в меню:",
+                        selectedFontId = fonts.menuDescFontId,
+                        fonts = story.customFonts,
+                        onSelect = { onUpdateFontConfig(fonts.copy(menuDescFontId = it)) }
+                    )
+                    FontRoleSelectorRow(
+                        label = "Пункты меню:",
+                        selectedFontId = fonts.menuItemsFontId,
+                        fonts = story.customFonts,
+                        onSelect = { onUpdateFontConfig(fonts.copy(menuItemsFontId = it)) }
+                    )
+                    FontRoleSelectorRow(
+                        label = "Текст слайдов по умолчанию:",
+                        selectedFontId = fonts.defaultSlideFontId,
+                        fonts = story.customFonts,
+                        onSelect = { onUpdateFontConfig(fonts.copy(defaultSlideFontId = it)) }
+                    )
                 }
             }
         }
@@ -1368,6 +1522,39 @@ private fun StatEditDialog(
             TextButton(onClick = onDismiss) { Text("Отмена") }
         }
     )
+}
+
+@Composable
+private fun FontRoleSelectorRow(
+    label: String,
+    selectedFontId: String,
+    fonts: List<MediaAsset>,
+    onSelect: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = selectedFontId.isBlank(),
+                onClick = { onSelect("") },
+                label = { Text("Системный", maxLines = 1) }
+            )
+            fonts.forEach { f ->
+                FilterChip(
+                    selected = selectedFontId == f.id,
+                    onClick = { onSelect(f.id) },
+                    label = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                )
+            }
+        }
+    }
 }
 
 @Composable

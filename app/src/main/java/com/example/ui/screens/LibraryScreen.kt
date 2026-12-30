@@ -516,6 +516,7 @@ private fun FeaturedStoryHero(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StoryLibraryCard(
     story: StoryProject,
@@ -592,7 +593,11 @@ private fun StoryLibraryCard(
                     StatMini(icon = Icons.Rounded.People, text = "${story.characters.size} гер.")
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     IconButton(onClick = onPlay) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
@@ -625,7 +630,7 @@ private fun StoryLibraryCard(
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Удалить",
-                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                            tint = MaterialTheme.colorScheme.error
                         )
                     }
                 }

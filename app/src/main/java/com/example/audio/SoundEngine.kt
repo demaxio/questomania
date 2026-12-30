@@ -2,25 +2,65 @@ package com.example.audio
 
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.example.data.MediaStoreManager
 import com.example.model.MusicPlayMode
 import java.io.File
 
+/**
+ * Dual-channel audio engine allowing one cyclic background track and one
+ * optional one-shot melody delayed by 1 second after entering a scene.
+ */
 class SoundEngine(private val mediaStore: MediaStoreManager) {
 
-    private var player: MediaPlayer? = null
-    private var currentKey: String = ""
-    private var currentMode: MusicPlayMode = MusicPlayMode.LOOP
-    private var currentSceneTag: String = ""
+    private val handler = Handler(Looper.getMainLooper())
+    private var pendingOnceRunnable: Runnable? = null
+
+    private var loopPlayer: MediaPlayer? = null
+    private var currentLoopKey: String = ""
+
+    private var oncePlayer: MediaPlayer? = null
+    private var currentOnceKey: String = ""
+    private var currentOnceSceneTag: String = ""
+
     private var muted: Boolean = false
 
     fun setMuted(isMuted: Boolean) {
         muted = isMuted
-        val vol = if (muted) 0f else 0.72f
-        runCatching { player?.setVolume(vol, vol) }
+        val loopVol = if (muted) 0f else 0.68f
+        val onceVol = if (muted) 0f else 0.85f
+        runCatching { loopPlayer?.setVolume(loopVol, loopVol) }
+        runCatching { oncePlayer?.setVolume(onceVol, onceVol) }
     }
 
+    /**
+     * Plays scene audio: [loopAssetKey] loops continuously across scenes if unchanged;
+     * [onceAssetKey] fires ONCE after [onceDelayMs] (default 1000 ms) per scene transition.
+     */
+    fun playSceneAudio(
+        loopAssetKey: String,
+        onceAssetKey: String,
+        sceneTag: String,
+        onceDelayMs: Long = 1000L
+    ) {
+        if (loopAssetKey.isBlank()) {
+            stopLoop()
+        } else if (loopAssetKey != currentLoopKey || loopPlayer?.isPlaying != true) {
+            startLoop(loopAssetKey)
+        }
+
+        if (onceAssetKey.isBlank()) {
+            stopOnce()
+        } else if (!(onceAssetKey == currentOnceKey && sceneTag.isNotBlank() && sceneTag == currentOnceSceneTag)) {
+            scheduleOnce(onceAssetKey, sceneTag, onceDelayMs)
+        }
+    }
+
+    /**
+     * Legacy / preview playback entrypoint.
+     */
     fun playTrack(
         assetKey: String,
         playMode: MusicPlayMode = MusicPlayMode.LOOP,
@@ -30,28 +70,19 @@ class SoundEngine(private val mediaStore: MediaStoreManager) {
             stop()
             return
         }
-        // In LOOP mode, keep playing seamlessly if the same track is already looping.
-        if (playMode == MusicPlayMode.LOOP &&
-            currentMode == MusicPlayMode.LOOP &&
-            assetKey == currentKey &&
-            player?.isPlaying == true
-        ) {
-            return
+        if (playMode == MusicPlayMode.LOOP) {
+            playSceneAudio(loopAssetKey = assetKey, onceAssetKey = "", sceneTag = sceneTag)
+        } else {
+            playSceneAudio(loopAssetKey = "", onceAssetKey = assetKey, sceneTag = sceneTag, onceDelayMs = 0L)
         }
-        // In ONCE mode, only replay when entering a different scene instance.
-        if (playMode == MusicPlayMode.ONCE &&
-            currentMode == MusicPlayMode.ONCE &&
-            assetKey == currentKey &&
-            sceneTag.isNotBlank() &&
-            sceneTag == currentSceneTag
-        ) {
-            return
-        }
+    }
+
+    private fun startLoop(assetKey: String) {
         val file: File = mediaStore.resolveAudioFile(assetKey) ?: run {
-            stop()
+            stopLoop()
             return
         }
-        stop()
+        stopLoop()
         runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -61,37 +92,79 @@ class SoundEngine(private val mediaStore: MediaStoreManager) {
                         .build()
                 )
                 setDataSource(file.absolutePath)
-                isLooping = (playMode == MusicPlayMode.LOOP)
-                val vol = if (muted) 0f else 0.72f
+                isLooping = true
+                val vol = if (muted) 0f else 0.68f
                 setVolume(vol, vol)
-                setOnCompletionListener { finished ->
-                    if (playMode == MusicPlayMode.ONCE) {
-                        runCatching { finished.release() }
-                        if (player === finished) {
-                            player = null
-                        }
-                    }
-                }
                 prepare()
                 start()
             }
-            player = mp
-            currentKey = assetKey
-            currentMode = playMode
-            currentSceneTag = sceneTag
+            loopPlayer = mp
+            currentLoopKey = assetKey
         }.onFailure { err ->
-            Log.w("SoundEngine", "Failed to play audio $assetKey: ${err.message}")
-            stop()
+            Log.w("SoundEngine", "Failed to play loop audio $assetKey: ${err.message}")
+            stopLoop()
         }
     }
 
-    fun stop() {
-        runCatching {
-            player?.stop()
-            player?.release()
+    private fun scheduleOnce(assetKey: String, sceneTag: String, delayMs: Long) {
+        stopOnce()
+        val file: File = mediaStore.resolveAudioFile(assetKey) ?: return
+        currentOnceKey = assetKey
+        currentOnceSceneTag = sceneTag
+        val runnable = Runnable {
+            pendingOnceRunnable = null
+            runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .build()
+                    )
+                    setDataSource(file.absolutePath)
+                    isLooping = false
+                    val vol = if (muted) 0f else 0.85f
+                    setVolume(vol, vol)
+                    setOnCompletionListener { finished ->
+                        runCatching { finished.release() }
+                        if (oncePlayer === finished) oncePlayer = null
+                    }
+                    prepare()
+                    start()
+                }
+                oncePlayer = mp
+            }.onFailure { err ->
+                Log.w("SoundEngine", "Failed to play one-shot audio $assetKey: ${err.message}")
+                stopOnce()
+            }
         }
-        player = null
-        currentKey = ""
-        currentSceneTag = ""
+        pendingOnceRunnable = runnable
+        if (delayMs <= 0L) runnable.run() else handler.postDelayed(runnable, delayMs)
+    }
+
+    fun stopLoop() {
+        runCatching {
+            loopPlayer?.stop()
+            loopPlayer?.release()
+        }
+        loopPlayer = null
+        currentLoopKey = ""
+    }
+
+    fun stopOnce() {
+        pendingOnceRunnable?.let { handler.removeCallbacks(it) }
+        pendingOnceRunnable = null
+        runCatching {
+            oncePlayer?.stop()
+            oncePlayer?.release()
+        }
+        oncePlayer = null
+        currentOnceKey = ""
+        currentOnceSceneTag = ""
+    }
+
+    fun stop() {
+        stopLoop()
+        stopOnce()
     }
 }

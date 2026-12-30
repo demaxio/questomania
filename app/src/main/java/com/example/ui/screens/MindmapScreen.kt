@@ -489,7 +489,7 @@ private fun MindmapSceneNode(
                     Text(
                         text = "#${scene.sceneNumber}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = borderColor,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold
                     )
                     if (isStart) {
@@ -568,27 +568,28 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBezierArrow(
     }
     drawPath(
         path = path,
-        color = color.copy(alpha = 0.85f),
-        style = Stroke(width = 4f, cap = StrokeCap.Round)
+        color = color.copy(alpha = 0.95f),
+        style = Stroke(width = 7f, cap = StrokeCap.Round)
     )
-    // Arrowhead at end
+    // Prominent filled triangle arrowhead at end
     val angle = atan2(end.y - c2.y, end.x - c2.x)
-    val arrowLen = 16f
+    val arrowLen = 28f
+    val wingSpread = 0.48f
     val p1 = Offset(
-        end.x - arrowLen * cos(angle - 0.45f),
-        end.y - arrowLen * sin(angle - 0.45f)
+        end.x - arrowLen * cos(angle - wingSpread),
+        end.y - arrowLen * sin(angle - wingSpread)
     )
     val p2 = Offset(
-        end.x - arrowLen * cos(angle + 0.45f),
-        end.y - arrowLen * sin(angle + 0.45f)
+        end.x - arrowLen * cos(angle + wingSpread),
+        end.y - arrowLen * sin(angle + wingSpread)
     )
     val head = Path().apply {
         moveTo(end.x, end.y)
         lineTo(p1.x, p1.y)
-        moveTo(end.x, end.y)
         lineTo(p2.x, p2.y)
+        close()
     }
-    drawPath(head, color = color, style = Stroke(width = 4f, cap = StrokeCap.Round))
+    drawPath(head, color = color)
 }
 
 private fun computeBfsLayout(

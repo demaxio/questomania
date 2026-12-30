@@ -364,6 +364,7 @@ private fun KvestomaniaApp(
                         onDeleteStat = { viewModel.deleteStat(it) },
                         onUpdateHudConfig = { viewModel.updateHudConfig(it) },
                         onUpdateZeroScenes = { viewModel.updateZeroScenes(it) },
+                        onUpdateFontConfig = { viewModel.updateFontConfig(it) },
                         onImportAsset = { uri, kind, charId ->
                             viewModel.importAsset(uri, kind, charId)
                         },

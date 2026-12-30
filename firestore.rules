@@ -42,6 +42,8 @@ service cloud.firestore {
           'showHealthBar',
           'showCharacterNames',
           'showSceneCounter',
+          'showSceneTitle',
+          'showSceneTotalCount',
           'typewriterSpeed',
           'dialogueBoxOpacity'
         ]) &&
@@ -49,6 +51,8 @@ service cloud.firestore {
         cfg.showHealthBar is bool &&
         cfg.showCharacterNames is bool &&
         cfg.showSceneCounter is bool &&
+        (!('showSceneTitle' in cfg) || cfg.showSceneTitle is bool) &&
+        (!('showSceneTotalCount' in cfg) || cfg.showSceneTotalCount is bool) &&
         cfg.typewriterSpeed is int && cfg.typewriterSpeed >= 0 && cfg.typewriterSpeed <= 120 &&
         cfg.dialogueBoxOpacity is number && cfg.dialogueBoxOpacity >= 0.4 && cfg.dialogueBoxOpacity <= 1.0;
     }
@@ -107,10 +111,12 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
-          'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'stats', 'characters',
-          'backgrounds', 'audioTracks', 'scenes', 'createdAt', 'updatedAt'
+          'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'fontConfig', 'customFonts',
+          'stats', 'characters', 'backgrounds', 'audioTracks', 'scenes', 'createdAt', 'updatedAt'
         ]) &&
         (!('zeroScenes' in incoming()) || incoming().zeroScenes is map) &&
+        (!('fontConfig' in incoming()) || incoming().fontConfig is map) &&
+        (!('customFonts' in incoming()) || (incoming().customFonts is list && incoming().customFonts.size() <= 30)) &&
         isValidStoryProject(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -119,10 +125,12 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
         (!('zeroScenes' in incoming()) || incoming().zeroScenes is map) &&
+        (!('fontConfig' in incoming()) || incoming().fontConfig is map) &&
+        (!('customFonts' in incoming()) || (incoming().customFonts is list && incoming().customFonts.size() <= 30)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
-          'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'stats', 'characters',
-          'backgrounds', 'audioTracks', 'scenes', 'updatedAt'
+          'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'fontConfig', 'customFonts',
+          'stats', 'characters', 'backgrounds', 'audioTracks', 'scenes', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(storyId);

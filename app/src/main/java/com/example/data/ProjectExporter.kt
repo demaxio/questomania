@@ -164,6 +164,17 @@ class ProjectExporter(
                     bundledAssets++
                 }
             }
+            // 8. Custom TTF fonts
+            story.customFonts.forEach { font ->
+                val fontFile = mediaStore.resolveLocalFile(font.assetKey, AssetKind.FONT)
+                if (fontFile != null && addedKeys.add(font.assetKey)) {
+                    val ext = fontFile.extension.ifBlank { "ttf" }
+                    zos.putNextEntry(ZipEntry("assets/fonts/${font.id}.$ext"))
+                    fontFile.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                    bundledAssets++
+                }
+            }
         }
         return bundledAssets
     }
@@ -205,11 +216,15 @@ class ProjectExporter(
             put("showHealthBar", s.hudConfig.showHealthBar)
             put("showCharacterNames", s.hudConfig.showCharacterNames)
             put("showSceneCounter", s.hudConfig.showSceneCounter)
+            put("showSceneTitle", s.hudConfig.showSceneTitle)
+            put("showSceneTotalCount", s.hudConfig.showSceneTotalCount)
             put("typewriterSpeed", s.hudConfig.typewriterSpeed)
             put("dialogueBoxOpacity", s.hudConfig.dialogueBoxOpacity.toDouble())
         })
         put("zeroScenes", JSONObject().apply {
             put("menuEnabled", s.zeroScenes.menuEnabled)
+            put("showFrames", s.zeroScenes.showFrames)
+            put("bgStyle", s.zeroScenes.bgStyle.name)
             put("newGameEnabled", s.zeroScenes.newGameEnabled)
             put("continueEnabled", s.zeroScenes.continueEnabled)
             put("helpEnabled", s.zeroScenes.helpEnabled)
@@ -218,6 +233,21 @@ class ProjectExporter(
             put("authorsEnabled", s.zeroScenes.authorsEnabled)
             put("authorsTitle", s.zeroScenes.authorsTitle)
             put("authorsText", s.zeroScenes.authorsText)
+        })
+        put("fontConfig", JSONObject().apply {
+            put("menuTitleFontId", s.fontConfig.menuTitleFontId)
+            put("menuDescFontId", s.fontConfig.menuDescFontId)
+            put("menuItemsFontId", s.fontConfig.menuItemsFontId)
+            put("defaultSlideFontId", s.fontConfig.defaultSlideFontId)
+        })
+        put("customFonts", JSONArray().apply {
+            s.customFonts.forEach { f ->
+                put(JSONObject().apply {
+                    put("id", f.id)
+                    put("name", f.name)
+                    put("assetKey", f.assetKey)
+                })
+            }
         })
         put("stats", JSONArray().apply {
             s.stats.forEach { st ->
@@ -285,11 +315,28 @@ class ProjectExporter(
                     put("sceneNumber", sc.sceneNumber)
                     put("title", sc.title)
                     put("speakerId", sc.speakerId)
+                    put("speakerNameMode", sc.speakerNameMode.name)
+                    put("customSpeakerName", sc.customSpeakerName)
+                    put("speakerColorOverrideHex", sc.speakerColorOverrideHex)
                     put("text", sc.text)
+                    put("textSpans", JSONArray().apply {
+                        sc.textSpans.forEach { sp ->
+                            put(JSONObject().apply {
+                                put("start", sp.start)
+                                put("end", sp.end)
+                                put("bold", sp.bold)
+                                put("italic", sp.italic)
+                                put("underline", sp.underline)
+                                put("colorHex", sp.colorHex)
+                            })
+                        }
+                    })
+                    put("slideFontId", sc.slideFontId)
                     put("backgroundId", sc.backgroundId)
                     put("backgroundAnim", sc.backgroundAnim.name)
                     put("musicId", sc.musicId)
                     put("musicPlayMode", sc.musicPlayMode.name)
+                    put("onceMusicId", sc.onceMusicId)
                     put("showStats", sc.showStats)
                     put("nextSceneId", sc.nextSceneId)
                     put("entryStatEffects", JSONObject(sc.entryStatEffects))

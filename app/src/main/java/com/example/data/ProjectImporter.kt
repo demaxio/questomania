@@ -11,14 +11,18 @@ import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
 import com.example.model.CropPreset
 import com.example.model.DialogueChoice
+import com.example.model.FontConfig
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
+import com.example.model.RichTextSpan
 import com.example.model.SceneNode
+import com.example.model.SpeakerNameMode
 import com.example.model.StageCharacter
 import com.example.model.StatDef
 import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.ZeroBgStyle
 import com.example.model.ZeroScenesConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,6 +56,7 @@ class ProjectImporter(
             val extractedBgs = mutableMapOf<String, File>()
             val extractedChars = mutableMapOf<String, File>()
             val extractedAudio = mutableMapOf<String, File>()
+            val extractedFonts = mutableMapOf<String, File>()
 
             try {
                 context.contentResolver.openInputStream(uri)?.use { rawIn ->
@@ -95,6 +100,7 @@ class ProjectImporter(
                                         name.startsWith("assets/backgrounds/") -> extractedBgs[baseId] = outFile
                                         name.startsWith("assets/characters/") -> extractedChars[baseId] = outFile
                                         name.startsWith("assets/audio/") -> extractedAudio[baseId] = outFile
+                                        name.startsWith("assets/fonts/") -> extractedFonts[baseId] = outFile
                                     }
                                 }
                             }
@@ -112,6 +118,7 @@ class ProjectImporter(
                 val bgDir = File(context.filesDir, "media/backgrounds").apply { mkdirs() }
                 val charDir = File(context.filesDir, "media/characters").apply { mkdirs() }
                 val audioDir = File(context.filesDir, "media/audio").apply { mkdirs() }
+                val fontDir = File(context.filesDir, "media/fonts").apply { mkdirs() }
 
                 fun copyExtracted(file: File?, destDir: File, prefix: String): String? {
                     if (file == null || !file.exists() || file.length() == 0L) return null
@@ -243,6 +250,26 @@ class ProjectImporter(
                     }
                 }
 
+                // Parse custom TTF fonts
+                val fontArray = root.optJSONArray("customFonts")
+                val customFonts = mutableListOf<MediaAsset>()
+                if (fontArray != null) {
+                    for (i in 0 until fontArray.length()) {
+                        val obj = fontArray.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").ifBlank { "font_$i" }
+                        val origKey = obj.optString("assetKey")
+                        val key = copyExtracted(extractedFonts[id], fontDir, "font") ?: origKey
+                        if (key.isNotBlank()) {
+                            customFonts += MediaAsset(
+                                id = id,
+                                name = obj.optString("name").ifBlank { "Шрифт ${i + 1}" }.take(48),
+                                assetKey = key,
+                                assetKind = AssetKind.FONT
+                            )
+                        }
+                    }
+                }
+
                 // Parse HUD config
                 val hudObj = root.optJSONObject("hudConfig")
                 val hudConfig = if (hudObj != null) {
@@ -251,6 +278,8 @@ class ProjectImporter(
                         showHealthBar = hudObj.optBoolean("showHealthBar", true),
                         showCharacterNames = hudObj.optBoolean("showCharacterNames", true),
                         showSceneCounter = hudObj.optBoolean("showSceneCounter", true),
+                        showSceneTitle = hudObj.optBoolean("showSceneTitle", true),
+                        showSceneTotalCount = hudObj.optBoolean("showSceneTotalCount", true),
                         typewriterSpeed = hudObj.optInt("typewriterSpeed", 24).coerceIn(0, 120),
                         dialogueBoxOpacity = hudObj.optDouble("dialogueBoxOpacity", 0.9).toFloat().coerceIn(0.4f, 1.0f)
                     )
@@ -260,6 +289,8 @@ class ProjectImporter(
                 val zeroScenes = if (zeroObj != null) {
                     ZeroScenesConfig(
                         menuEnabled = zeroObj.optBoolean("menuEnabled", false),
+                        showFrames = zeroObj.optBoolean("showFrames", true),
+                        bgStyle = ZeroBgStyle.fromRaw(zeroObj.optString("bgStyle")),
                         newGameEnabled = zeroObj.optBoolean("newGameEnabled", true),
                         continueEnabled = zeroObj.optBoolean("continueEnabled", true),
                         helpEnabled = zeroObj.optBoolean("helpEnabled", true),
@@ -270,6 +301,16 @@ class ProjectImporter(
                         authorsText = zeroObj.optString("authorsText", "")
                     )
                 } else ZeroScenesConfig()
+
+                val fontCfgObj = root.optJSONObject("fontConfig")
+                val fontConfig = if (fontCfgObj != null) {
+                    FontConfig(
+                        menuTitleFontId = fontCfgObj.optString("menuTitleFontId"),
+                        menuDescFontId = fontCfgObj.optString("menuDescFontId"),
+                        menuItemsFontId = fontCfgObj.optString("menuItemsFontId"),
+                        defaultSlideFontId = fontCfgObj.optString("defaultSlideFontId")
+                    )
+                } else FontConfig()
 
                 // Parse scenes
                 val sceneArray = root.optJSONArray("scenes")
@@ -322,16 +363,38 @@ class ProjectImporter(
                         val entryVals = mutableMapOf<String, String>()
                         entryValObj?.keys()?.forEach { k -> entryVals[k] = entryValObj.optString(k) }
 
+                        val spansArr = obj.optJSONArray("textSpans")
+                        val spans = mutableListOf<RichTextSpan>()
+                        if (spansArr != null) {
+                            for (j in 0 until spansArr.length()) {
+                                val sp = spansArr.optJSONObject(j) ?: continue
+                                spans += RichTextSpan(
+                                    start = sp.optInt("start", 0),
+                                    end = sp.optInt("end", 0),
+                                    bold = sp.optBoolean("bold", false),
+                                    italic = sp.optBoolean("italic", false),
+                                    underline = sp.optBoolean("underline", false),
+                                    colorHex = sp.optString("colorHex")
+                                )
+                            }
+                        }
+
                         rawScenes += SceneNode(
                             id = obj.optString("id").ifBlank { "scene_$i" },
                             sceneNumber = obj.optInt("sceneNumber", 0),
                             title = obj.optString("title").ifBlank { "Сцена ${i + 1}" }.take(120),
                             speakerId = obj.optString("speakerId"),
+                            speakerNameMode = SpeakerNameMode.fromRaw(obj.optString("speakerNameMode")),
+                            customSpeakerName = obj.optString("customSpeakerName"),
+                            speakerColorOverrideHex = obj.optString("speakerColorOverrideHex"),
                             text = obj.optString("text"),
+                            textSpans = spans,
+                            slideFontId = obj.optString("slideFontId"),
                             backgroundId = obj.optString("backgroundId"),
                             backgroundAnim = BackgroundAnimation.fromRaw(obj.optString("backgroundAnim")),
                             musicId = obj.optString("musicId"),
                             musicPlayMode = MusicPlayMode.fromRaw(obj.optString("musicPlayMode")),
+                            onceMusicId = obj.optString("onceMusicId"),
                             showStats = obj.optBoolean("showStats", true),
                             charactersOnStage = stage,
                             choices = choices,
@@ -361,6 +424,8 @@ class ProjectImporter(
                     startSceneId = root.optString("startSceneId").ifBlank { scenes.first().id },
                     hudConfig = hudConfig,
                     zeroScenes = zeroScenes,
+                    fontConfig = fontConfig,
+                    customFonts = customFonts,
                     stats = stats,
                     characters = characters,
                     backgrounds = backgrounds,

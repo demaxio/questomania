@@ -40,10 +40,14 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import java.io.File
 import com.example.R
 import com.example.data.MediaStoreManager
 import com.example.model.AssetKind
@@ -67,11 +71,25 @@ fun StoryImage(
     contentScale: ContentScale = ContentScale.Crop,
     colorFilter: ColorFilter? = null
 ) {
-    val model: Any? = remember(assetKey, kind) {
+    val context = LocalContext.current
+    val resolved: Any? = remember(assetKey, kind) {
         mediaStore.resolveDrawableRes(assetKey) ?: mediaStore.resolveLocalFile(assetKey, kind)
     }
-    val previewPainter = if (LocalInspectionMode.current && model is Int) {
-        painterResource(model)
+    val model: Any? = if (resolved is File) {
+        val mtime = resolved.lastModified()
+        remember(resolved.absolutePath, mtime) {
+            ImageRequest.Builder(context)
+                .data(resolved)
+                .memoryCacheKey("${resolved.absolutePath}_$mtime")
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .crossfade(false)
+                .build()
+        }
+    } else {
+        resolved
+    }
+    val previewPainter = if (LocalInspectionMode.current && resolved is Int) {
+        painterResource(resolved)
     } else if (LocalInspectionMode.current && kind == AssetKind.BACKGROUND) {
         painterResource(R.drawable.img_bg_station)
     } else {

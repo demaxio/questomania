@@ -21,8 +21,10 @@ import com.example.model.CharacterFitMode
 import com.example.model.CharacterImageItem
 import com.example.model.CloudSaveSlot
 import com.example.model.DialogueChoice
+import com.example.model.FontConfig
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
+import com.example.model.MusicPlayMode
 import com.example.model.SceneNode
 import com.example.model.StatDef
 import com.example.model.StatType
@@ -401,6 +403,11 @@ class KvestomaniaViewModel(
         saveStory(story.copy(zeroScenes = config))
     }
 
+    fun updateFontConfig(config: FontConfig) {
+        val story = activeStory() ?: return
+        saveStory(story.copy(fontConfig = config))
+    }
+
     fun openCharacterGallery(charId: String?) {
         _galleryCharacterId.value = charId
     }
@@ -455,6 +462,18 @@ class KvestomaniaViewModel(
                             toast = "Трек «$label» добавлен"
                         )
                     }
+                    kind == AssetKind.FONT -> {
+                        val asset = MediaAsset(
+                            id = "font_${System.currentTimeMillis() % 1000000}",
+                            name = label,
+                            assetKey = assetKey,
+                            assetKind = AssetKind.FONT
+                        )
+                        saveStory(
+                            story.copy(customFonts = story.customFonts + asset),
+                            toast = "Шрифт «$label» добавлен"
+                        )
+                    }
                     else -> {
                         _messages.tryEmit("Создайте персонажа, чтобы загрузить ему портрет")
                     }
@@ -478,10 +497,33 @@ class KvestomaniaViewModel(
             AssetKind.AUDIO -> saveStory(
                 story.copy(
                     audioTracks = story.audioTracks.filterNot { it.id == asset.id },
-                    scenes = story.scenes.map { if (it.musicId == asset.id) it.copy(musicId = "") else it }
+                    scenes = story.scenes.map { sc ->
+                        sc.copy(
+                            musicId = if (sc.musicId == asset.id) "" else sc.musicId,
+                            onceMusicId = if (sc.onceMusicId == asset.id) "" else sc.onceMusicId
+                        )
+                    }
                 ),
                 toast = "Трек удалён"
             )
+            AssetKind.FONT -> {
+                val fc = story.fontConfig
+                saveStory(
+                    story.copy(
+                        customFonts = story.customFonts.filterNot { it.id == asset.id },
+                        fontConfig = fc.copy(
+                            menuTitleFontId = if (fc.menuTitleFontId == asset.id) "" else fc.menuTitleFontId,
+                            menuDescFontId = if (fc.menuDescFontId == asset.id) "" else fc.menuDescFontId,
+                            menuItemsFontId = if (fc.menuItemsFontId == asset.id) "" else fc.menuItemsFontId,
+                            defaultSlideFontId = if (fc.defaultSlideFontId == asset.id) "" else fc.defaultSlideFontId
+                        ),
+                        scenes = story.scenes.map { sc ->
+                            if (sc.slideFontId == asset.id) sc.copy(slideFontId = "") else sc
+                        }
+                    ),
+                    toast = "Шрифт удалён"
+                )
+            }
             AssetKind.CHARACTER -> Unit
         }
     }
@@ -684,21 +726,29 @@ class KvestomaniaViewModel(
     }
 
     private fun syncMusicForScene(story: StoryProject, scene: SceneNode?) {
-        if (scene == null || scene.musicId.isBlank()) {
+        if (scene == null) {
             soundEngine.stop()
             return
         }
-        val track = story.audioTracks.firstOrNull { it.id == scene.musicId }
-        if (track != null) {
-            soundEngine.setMuted(_playback.value.isMuted)
-            soundEngine.playTrack(
-                assetKey = track.assetKey,
-                playMode = scene.musicPlayMode,
-                sceneTag = "${scene.id}_${_playback.value.visitedSceneIds.size}"
-            )
+        val legacyOnceId = if (scene.musicId.isNotBlank() && scene.musicPlayMode == MusicPlayMode.ONCE && scene.onceMusicId.isBlank()) {
+            scene.musicId
         } else {
-            soundEngine.stop()
+            scene.onceMusicId
         }
+        val loopId = if (scene.musicId.isNotBlank() && scene.musicPlayMode == MusicPlayMode.ONCE && scene.onceMusicId.isBlank()) {
+            ""
+        } else {
+            scene.musicId
+        }
+        val loopKey = story.audioTracks.firstOrNull { it.id == loopId }?.assetKey.orEmpty()
+        val onceKey = story.audioTracks.firstOrNull { it.id == legacyOnceId }?.assetKey.orEmpty()
+        soundEngine.setMuted(_playback.value.isMuted)
+        soundEngine.playSceneAudio(
+            loopAssetKey = loopKey,
+            onceAssetKey = onceKey,
+            sceneTag = "${scene.id}_${_playback.value.visitedSceneIds.size}",
+            onceDelayMs = 1000L
+        )
     }
 
     // --- Cloud Save Slots ---

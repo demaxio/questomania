@@ -12,14 +12,18 @@ import com.example.model.CharacterPosition
 import com.example.model.CloudSaveSlot
 import com.example.model.CropPreset
 import com.example.model.DialogueChoice
+import com.example.model.FontConfig
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
+import com.example.model.RichTextSpan
 import com.example.model.SceneNode
+import com.example.model.SpeakerNameMode
 import com.example.model.StageCharacter
 import com.example.model.StatDef
 import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.ZeroBgStyle
 import com.example.model.ZeroScenesConfig
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -129,6 +133,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 characters = story.characters.take(60),
                 backgrounds = story.backgrounds.take(80),
                 audioTracks = story.audioTracks.take(60),
+                customFonts = story.customFonts.take(30),
                 scenes = ensureUniqueSceneNumbers(story.scenes.take(200))
             )
 
@@ -252,11 +257,15 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             "showHealthBar" to s.hudConfig.showHealthBar,
             "showCharacterNames" to s.hudConfig.showCharacterNames,
             "showSceneCounter" to s.hudConfig.showSceneCounter,
+            "showSceneTitle" to s.hudConfig.showSceneTitle,
+            "showSceneTotalCount" to s.hudConfig.showSceneTotalCount,
             "typewriterSpeed" to s.hudConfig.typewriterSpeed.toLong(),
             "dialogueBoxOpacity" to s.hudConfig.dialogueBoxOpacity.toDouble()
         ),
         "zeroScenes" to mapOf(
             "menuEnabled" to s.zeroScenes.menuEnabled,
+            "showFrames" to s.zeroScenes.showFrames,
+            "bgStyle" to s.zeroScenes.bgStyle.name,
             "newGameEnabled" to s.zeroScenes.newGameEnabled,
             "continueEnabled" to s.zeroScenes.continueEnabled,
             "helpEnabled" to s.zeroScenes.helpEnabled,
@@ -266,6 +275,20 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             "authorsTitle" to s.zeroScenes.authorsTitle.take(60),
             "authorsText" to s.zeroScenes.authorsText.take(2000)
         ),
+        "fontConfig" to mapOf(
+            "menuTitleFontId" to s.fontConfig.menuTitleFontId,
+            "menuDescFontId" to s.fontConfig.menuDescFontId,
+            "menuItemsFontId" to s.fontConfig.menuItemsFontId,
+            "defaultSlideFontId" to s.fontConfig.defaultSlideFontId
+        ),
+        "customFonts" to s.customFonts.map { f ->
+            mapOf(
+                "id" to f.id,
+                "name" to f.name,
+                "assetKey" to f.assetKey,
+                "assetKind" to AssetKind.FONT.name
+            )
+        },
         "stats" to s.stats.map { st ->
             mapOf(
                 "id" to st.id,
@@ -323,11 +346,26 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 "sceneNumber" to sc.sceneNumber.toLong(),
                 "title" to sc.title,
                 "speakerId" to sc.speakerId,
+                "speakerNameMode" to sc.speakerNameMode.name,
+                "customSpeakerName" to sc.customSpeakerName.take(40),
+                "speakerColorOverrideHex" to sc.speakerColorOverrideHex,
                 "text" to sc.text,
+                "textSpans" to sc.textSpans.map { sp ->
+                    mapOf(
+                        "start" to sp.start.toLong(),
+                        "end" to sp.end.toLong(),
+                        "bold" to sp.bold,
+                        "italic" to sp.italic,
+                        "underline" to sp.underline,
+                        "colorHex" to sp.colorHex
+                    )
+                },
+                "slideFontId" to sc.slideFontId,
                 "backgroundId" to sc.backgroundId,
                 "backgroundAnim" to sc.backgroundAnim.name,
                 "musicId" to sc.musicId,
                 "musicPlayMode" to sc.musicPlayMode.name,
+                "onceMusicId" to sc.onceMusicId,
                 "showStats" to sc.showStats,
                 "charactersOnStage" to sc.charactersOnStage.map { st ->
                     mapOf(
@@ -365,6 +403,8 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             showHealthBar = hudMap["showHealthBar"] as? Boolean ?: true,
             showCharacterNames = hudMap["showCharacterNames"] as? Boolean ?: true,
             showSceneCounter = hudMap["showSceneCounter"] as? Boolean ?: true,
+            showSceneTitle = hudMap["showSceneTitle"] as? Boolean ?: true,
+            showSceneTotalCount = hudMap["showSceneTotalCount"] as? Boolean ?: true,
             typewriterSpeed = ((hudMap["typewriterSpeed"] as? Number)?.toInt() ?: 24).coerceIn(0, 120),
             dialogueBoxOpacity = ((hudMap["dialogueBoxOpacity"] as? Number)?.toFloat() ?: 0.9f).coerceIn(0.4f, 1.0f)
         )
@@ -373,6 +413,8 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
         val zeroScenes = if (zeroMap != null) {
             ZeroScenesConfig(
                 menuEnabled = zeroMap["menuEnabled"] as? Boolean ?: false,
+                showFrames = zeroMap["showFrames"] as? Boolean ?: true,
+                bgStyle = ZeroBgStyle.fromRaw(zeroMap["bgStyle"] as? String),
                 newGameEnabled = zeroMap["newGameEnabled"] as? Boolean ?: true,
                 continueEnabled = zeroMap["continueEnabled"] as? Boolean ?: true,
                 helpEnabled = zeroMap["helpEnabled"] as? Boolean ?: true,
@@ -383,6 +425,16 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 authorsText = zeroMap["authorsText"] as? String ?: ""
             )
         } else ZeroScenesConfig()
+
+        val fontMap = data["fontConfig"] as? Map<String, Any?>
+        val fontConfig = if (fontMap != null) {
+            FontConfig(
+                menuTitleFontId = fontMap["menuTitleFontId"] as? String ?: "",
+                menuDescFontId = fontMap["menuDescFontId"] as? String ?: "",
+                menuItemsFontId = fontMap["menuItemsFontId"] as? String ?: "",
+                defaultSlideFontId = fontMap["defaultSlideFontId"] as? String ?: ""
+            )
+        } else FontConfig()
 
         val stats = (data["stats"] as? List<*>)?.mapNotNull { item ->
             val m = item as? Map<String, Any?> ?: return@mapNotNull null
@@ -485,16 +537,34 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 k to v
             }?.toMap() ?: emptyMap()
 
+            val spans = (m["textSpans"] as? List<*>)?.mapNotNull { spItem ->
+                val sm = spItem as? Map<String, Any?> ?: return@mapNotNull null
+                RichTextSpan(
+                    start = (sm["start"] as? Number)?.toInt() ?: 0,
+                    end = (sm["end"] as? Number)?.toInt() ?: 0,
+                    bold = sm["bold"] as? Boolean ?: false,
+                    italic = sm["italic"] as? Boolean ?: false,
+                    underline = sm["underline"] as? Boolean ?: false,
+                    colorHex = sm["colorHex"] as? String ?: ""
+                )
+            } ?: emptyList()
+
             SceneNode(
                 id = m["id"] as? String ?: return@mapNotNull null,
                 sceneNumber = (m["sceneNumber"] as? Number)?.toInt() ?: 0,
                 title = m["title"] as? String ?: "Сцена",
                 speakerId = m["speakerId"] as? String ?: "",
+                speakerNameMode = SpeakerNameMode.fromRaw(m["speakerNameMode"] as? String),
+                customSpeakerName = m["customSpeakerName"] as? String ?: "",
+                speakerColorOverrideHex = m["speakerColorOverrideHex"] as? String ?: "",
                 text = m["text"] as? String ?: "",
+                textSpans = spans,
+                slideFontId = m["slideFontId"] as? String ?: "",
                 backgroundId = m["backgroundId"] as? String ?: "",
                 backgroundAnim = BackgroundAnimation.fromRaw(m["backgroundAnim"] as? String),
                 musicId = m["musicId"] as? String ?: "",
                 musicPlayMode = MusicPlayMode.fromRaw(m["musicPlayMode"] as? String),
+                onceMusicId = m["onceMusicId"] as? String ?: "",
                 showStats = m["showStats"] as? Boolean ?: true,
                 charactersOnStage = stage,
                 choices = choices,
@@ -516,6 +586,8 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             startSceneId = data["startSceneId"] as? String ?: scenes.firstOrNull()?.id.orEmpty(),
             hudConfig = hud,
             zeroScenes = zeroScenes,
+            fontConfig = fontConfig,
+            customFonts = parseAssets(data["customFonts"], AssetKind.FONT),
             stats = stats,
             characters = characters,
             backgrounds = parseAssets(data["backgrounds"], AssetKind.BACKGROUND),
