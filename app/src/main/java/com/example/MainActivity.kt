@@ -53,7 +53,9 @@ import com.example.data.FirestoreNovelRepository
 import com.example.data.MediaStoreManager
 import com.example.data.ProjectExporter
 import com.example.data.ProjectImporter
+import com.example.model.AssetKind
 import com.example.model.UiState
+import com.example.ui.screens.CharacterGalleryScreen
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.ExportProjectDialog
 import com.example.ui.screens.ImportZipDialog
@@ -146,6 +148,7 @@ private fun KvestomaniaApp(
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val importState by viewModel.importState.collectAsStateWithLifecycle()
     val mindmapOpen by viewModel.mindmapOpen.collectAsStateWithLifecycle()
+    val galleryCharacterId by viewModel.galleryCharacterId.collectAsStateWithLifecycle()
 
     val zipPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -183,6 +186,9 @@ private fun KvestomaniaApp(
                 onSaveSlot = { viewModel.saveManualSlot(it) },
                 onLoadSave = { viewModel.resumeFromSave(it) },
                 onRestart = { viewModel.startStory(playStory) },
+                onStartNewGameFromMenu = { viewModel.startNewGameFromMenu() },
+                onOpenSavesFromMenu = { viewModel.openSavesFromMenu() },
+                onSetZeroScreen = { viewModel.setZeroScreenMode(it) },
                 onEditCurrentScene = { scId ->
                     viewModel.closePlayer()
                     viewModel.selectStoryForEditing(playStory.id, openEditor = true)
@@ -233,6 +239,23 @@ private fun KvestomaniaApp(
             onBack = { viewModel.openMindmap(false) }
         )
         return
+    }
+
+    // Full-screen Character Image Gallery
+    if (galleryCharacterId != null && activeStory != null) {
+        val targetChar = activeStory.characters.firstOrNull { it.id == galleryCharacterId }
+        if (targetChar != null) {
+            CharacterGalleryScreen(
+                character = targetChar,
+                mediaStore = viewModel.mediaStore,
+                onAddImageFromUri = { uri ->
+                    viewModel.importAsset(uri, AssetKind.CHARACTER, targetChar.id)
+                },
+                onUpdateCharacter = { viewModel.upsertCharacter(it) },
+                onBack = { viewModel.openCharacterGallery(null) }
+            )
+            return
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -311,6 +334,12 @@ private fun KvestomaniaApp(
                         onCreateStory = { title, author, synopsis ->
                             viewModel.createStory(title, author, synopsis)
                         },
+                        onUpdateProjectMeta = { storyId, title, author, synopsis ->
+                            viewModel.updateProjectMeta(storyId, title, author, synopsis)
+                        },
+                        onUploadProjectCover = { storyId, uri ->
+                            viewModel.uploadProjectCover(storyId, uri)
+                        },
                         onDeleteStory = { viewModel.deleteStory(it) },
                         onExportStory = { viewModel.openExportDialog(it) },
                         onImportZip = launchZipPicker
@@ -325,13 +354,16 @@ private fun KvestomaniaApp(
                         onExportStory = { viewModel.openExportDialog(it) },
                         onAddScene = { viewModel.addSceneToActiveStory() },
                         onEditScene = { viewModel.openSceneEditor(it) },
+                        onReorderScenes = { from, to -> viewModel.reorderScenes(from, to) },
                         onSetStartScene = { viewModel.setStartScene(it) },
                         onOpenMindmap = { viewModel.openMindmap(true) },
                         onUpsertCharacter = { viewModel.upsertCharacter(it) },
                         onDeleteCharacter = { viewModel.deleteCharacter(it) },
+                        onOpenCharacterGallery = { viewModel.openCharacterGallery(it) },
                         onUpsertStat = { viewModel.upsertStat(it) },
                         onDeleteStat = { viewModel.deleteStat(it) },
                         onUpdateHudConfig = { viewModel.updateHudConfig(it) },
+                        onUpdateZeroScenes = { viewModel.updateZeroScenes(it) },
                         onImportAsset = { uri, kind, charId ->
                             viewModel.importAsset(uri, kind, charId)
                         },

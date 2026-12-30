@@ -23,8 +23,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -78,13 +84,25 @@ fun LibraryScreen(
     onResumeSave: (CloudSaveSlot) -> Unit,
     onEditStory: (StoryProject) -> Unit,
     onCreateStory: (title: String, author: String, synopsis: String) -> Unit,
+    onUpdateProjectMeta: (storyId: String, title: String, author: String, synopsis: String) -> Unit = { _, _, _, _ -> },
+    onUploadProjectCover: (storyId: String, uri: Uri) -> Unit = { _, _ -> },
     onDeleteStory: (StoryProject) -> Unit,
     onExportStory: (StoryProject) -> Unit,
     onImportZip: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var editingMetaStory by remember { mutableStateOf<StoryProject?>(null) }
     var deleteCandidate by remember { mutableStateOf<StoryProject?>(null) }
+
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val target = editingMetaStory
+        if (uri != null && target != null) {
+            onUploadProjectCover(target.id, uri)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         when (storiesState) {
@@ -225,6 +243,7 @@ fun LibraryScreen(
                                 onPlay = { onPlayStory(featured) },
                                 onResume = { featuredAutoSave?.let(onResumeSave) },
                                 onEdit = { onEditStory(featured) },
+                                onEditMeta = { editingMetaStory = featured },
                                 onExport = { onExportStory(featured) }
                             )
                         }
@@ -289,6 +308,7 @@ fun LibraryScreen(
                                 mediaStore = mediaStore,
                                 onPlay = { onPlayStory(story) },
                                 onEdit = { onEditStory(story) },
+                                onEditMeta = { editingMetaStory = story },
                                 onExport = { onExportStory(story) },
                                 onDelete = { deleteCandidate = story }
                             )
@@ -317,6 +337,22 @@ fun LibraryScreen(
             onConfirm = { title, author, synopsis ->
                 showCreateDialog = false
                 onCreateStory(title, author, synopsis)
+            }
+        )
+    }
+
+    editingMetaStory?.let { target ->
+        val freshStory = (storiesState as? UiState.Success)?.data?.firstOrNull { it.id == target.id } ?: target
+        EditProjectDialog(
+            story = freshStory,
+            mediaStore = mediaStore,
+            onPickCover = {
+                coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onDismiss = { editingMetaStory = null },
+            onSave = { title, author, synopsis ->
+                onUpdateProjectMeta(freshStory.id, title, author, synopsis)
+                editingMetaStory = null
             }
         )
     }
@@ -352,6 +388,7 @@ private fun FeaturedStoryHero(
     onPlay: () -> Unit,
     onResume: () -> Unit,
     onEdit: () -> Unit,
+    onEditMeta: () -> Unit,
     onExport: () -> Unit
 ) {
     Surface(
@@ -414,13 +451,11 @@ private fun FeaturedStoryHero(
                     overflow = TextOverflow.Ellipsis
                 )
                 if (story.synopsis.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = story.synopsis,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f)
                     )
                 }
                 Spacer(Modifier.height(12.dp))
@@ -456,6 +491,16 @@ private fun FeaturedStoryHero(
                         Text("Редактор", maxLines = 1)
                     }
                     IconButton(
+                        onClick = onEditMeta,
+                        modifier = Modifier.testTag("hero_edit_meta_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Изменить описание и обложку",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                    IconButton(
                         onClick = onExport,
                         modifier = Modifier.testTag("hero_export_button")
                     ) {
@@ -478,6 +523,7 @@ private fun StoryLibraryCard(
     mediaStore: MediaStoreManager,
     onPlay: () -> Unit,
     onEdit: () -> Unit,
+    onEditMeta: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -496,7 +542,8 @@ private fun StoryLibraryCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(width = 86.dp, height = 104.dp)
+                    .size(92.dp)
+                    .aspectRatio(1f)
                     .clip(RoundedCornerShape(14.dp))
             ) {
                 StoryImage(
@@ -557,6 +604,13 @@ private fun StoryLibraryCard(
                         Icon(
                             imageVector = Icons.Rounded.Edit,
                             contentDescription = "Редактировать",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onEditMeta) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Описание и обложка",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -653,3 +707,109 @@ private fun CreateStoryDialog(
         }
     )
 }
+
+@Composable
+private fun EditProjectDialog(
+    story: StoryProject,
+    mediaStore: MediaStoreManager,
+    onPickCover: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (title: String, author: String, synopsis: String) -> Unit
+) {
+    var title by remember(story.id) { mutableStateOf(story.title) }
+    var author by remember(story.id) { mutableStateOf(story.author) }
+    var synopsis by remember(story.id) { mutableStateOf(story.synopsis) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = { Text("Редактировать проект", style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(84.dp)
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable(onClick = onPickCover)
+                    ) {
+                        StoryImage(
+                            assetKey = story.coverKey,
+                            kind = AssetKind.BACKGROUND,
+                            mediaStore = mediaStore,
+                            contentDescription = "Обложка проекта 1:1",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Обложка проекта (1:1)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Рекомендуемый размер: квадрат 1024×1024 (1:1).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = onPickCover,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("edit_project_cover_button")
+                        ) {
+                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Загрузить", maxLines = 1)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it.take(120) },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_project_title_input")
+                )
+                OutlinedTextField(
+                    value = author,
+                    onValueChange = { author = it.take(80) },
+                    label = { Text("Автор") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = synopsis,
+                    onValueChange = { synopsis = it.take(800) },
+                    label = { Text("Описание проекта") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_project_synopsis_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title.trim(), author.trim(), synopsis.trim()) },
+                enabled = title.isNotBlank(),
+                modifier = Modifier.testTag("confirm_edit_project_button")
+            ) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+}
+

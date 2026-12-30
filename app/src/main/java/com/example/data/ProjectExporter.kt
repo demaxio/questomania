@@ -132,12 +132,24 @@ class ProjectExporter(
                 }
             }
 
-            // 6. Character sprites
+            // 6. Character sprites (full gallery + legacy portraitKey)
             story.characters.forEach { ch ->
+                ch.effectiveGallery().forEach { img ->
+                    if (img.imageKey.isNotBlank() && addedKeys.add(img.imageKey)) {
+                        if (addImageAsset(zos, img.imageKey, AssetKind.CHARACTER, "assets/characters/${ch.id}_${img.id}")) {
+                            bundledAssets++
+                        }
+                    }
+                }
                 if (ch.portraitKey.isNotBlank() && addedKeys.add(ch.portraitKey)) {
                     if (addImageAsset(zos, ch.portraitKey, AssetKind.CHARACTER, "assets/characters/${ch.id}")) {
                         bundledAssets++
                     }
+                }
+            }
+            if (story.coverKey.isNotBlank() && addedKeys.add(story.coverKey)) {
+                if (addImageAsset(zos, story.coverKey, AssetKind.BACKGROUND, "assets/backgrounds/cover_main")) {
+                    bundledAssets++
                 }
             }
 
@@ -186,6 +198,7 @@ class ProjectExporter(
         put("title", s.title)
         put("author", s.author)
         put("synopsis", s.synopsis)
+        put("coverKey", s.coverKey)
         put("startSceneId", s.startSceneId)
         put("hudConfig", JSONObject().apply {
             put("showStatsBar", s.hudConfig.showStatsBar)
@@ -195,12 +208,26 @@ class ProjectExporter(
             put("typewriterSpeed", s.hudConfig.typewriterSpeed)
             put("dialogueBoxOpacity", s.hudConfig.dialogueBoxOpacity.toDouble())
         })
+        put("zeroScenes", JSONObject().apply {
+            put("menuEnabled", s.zeroScenes.menuEnabled)
+            put("newGameEnabled", s.zeroScenes.newGameEnabled)
+            put("continueEnabled", s.zeroScenes.continueEnabled)
+            put("helpEnabled", s.zeroScenes.helpEnabled)
+            put("helpTitle", s.zeroScenes.helpTitle)
+            put("helpText", s.zeroScenes.helpText)
+            put("authorsEnabled", s.zeroScenes.authorsEnabled)
+            put("authorsTitle", s.zeroScenes.authorsTitle)
+            put("authorsText", s.zeroScenes.authorsText)
+        })
         put("stats", JSONArray().apply {
             s.stats.forEach { st ->
                 put(JSONObject().apply {
                     put("id", st.id)
                     put("name", st.name)
+                    put("varName", st.effectiveVarName())
+                    put("statType", st.statType.name)
                     put("initialValue", st.initialValue)
+                    put("initialTextValue", st.initialTextValue)
                     put("minValue", st.minValue)
                     put("maxValue", st.maxValue)
                     put("colorHex", st.colorHex)
@@ -215,6 +242,21 @@ class ProjectExporter(
                     put("name", c.name)
                     put("accentColorHex", c.accentColorHex)
                     put("portraitKey", c.portraitKey)
+                    put("images", JSONArray().apply {
+                        c.effectiveGallery().forEach { img ->
+                            put(JSONObject().apply {
+                                put("id", img.id)
+                                put("name", img.name)
+                                put("imageKey", img.imageKey)
+                                put("fitMode", img.fitMode.name)
+                                put("cropPreset", img.cropPreset.name)
+                                put("cropZoom", img.cropZoom.toDouble())
+                                put("cropOffsetX", img.cropOffsetX.toDouble())
+                                put("cropOffsetY", img.cropOffsetY.toDouble())
+                                put("fadeBottom", img.fadeBottom)
+                            })
+                        }
+                    })
                 })
             }
         })
@@ -240,18 +282,23 @@ class ProjectExporter(
             s.scenes.forEach { sc ->
                 put(JSONObject().apply {
                     put("id", sc.id)
+                    put("sceneNumber", sc.sceneNumber)
                     put("title", sc.title)
                     put("speakerId", sc.speakerId)
                     put("text", sc.text)
                     put("backgroundId", sc.backgroundId)
                     put("backgroundAnim", sc.backgroundAnim.name)
                     put("musicId", sc.musicId)
+                    put("musicPlayMode", sc.musicPlayMode.name)
+                    put("showStats", sc.showStats)
                     put("nextSceneId", sc.nextSceneId)
                     put("entryStatEffects", JSONObject(sc.entryStatEffects))
+                    put("entryStatValues", JSONObject(sc.entryStatValues))
                     put("charactersOnStage", JSONArray().apply {
                         sc.charactersOnStage.forEach { cs ->
                             put(JSONObject().apply {
                                 put("characterId", cs.characterId)
+                                put("imageId", cs.imageId)
                                 put("position", cs.position.name)
                                 put("animation", cs.animation.name)
                                 put("activeSpeaker", cs.activeSpeaker)
@@ -266,6 +313,7 @@ class ProjectExporter(
                                 put("targetSceneId", ch.targetSceneId)
                                 put("badgeText", ch.badgeText)
                                 put("statEffects", JSONObject(ch.statEffects))
+                                put("statSetValues", JSONObject(ch.statSetValues))
                             })
                         }
                     })

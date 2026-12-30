@@ -8,12 +8,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,18 +24,26 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,17 +68,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.MediaStoreManager
+import com.example.data.computePredecessorStatHints
 import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
 import com.example.model.CharacterAnimation
+import com.example.model.CharacterDef
+import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
 import com.example.model.DialogueChoice
+import com.example.model.MusicPlayMode
 import com.example.model.SceneNode
 import com.example.model.StageCharacter
+import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.ui.components.CharacterSpriteImage
 import com.example.ui.components.StoryImage
 import com.example.ui.components.parseHexColor
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SceneEditorScreen(
     story: StoryProject,
@@ -79,28 +98,41 @@ fun SceneEditorScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    var sceneNumberInput by remember(initialScene.id) { mutableStateOf(initialScene.sceneNumber.toString()) }
     var title by remember(initialScene.id) { mutableStateOf(initialScene.title) }
     var text by remember(initialScene.id) { mutableStateOf(initialScene.text) }
     var speakerId by remember(initialScene.id) { mutableStateOf(initialScene.speakerId) }
     var backgroundId by remember(initialScene.id) { mutableStateOf(initialScene.backgroundId) }
     var bgAnim by remember(initialScene.id) { mutableStateOf(initialScene.backgroundAnim) }
     var musicId by remember(initialScene.id) { mutableStateOf(initialScene.musicId) }
+    var musicPlayMode by remember(initialScene.id) { mutableStateOf(initialScene.musicPlayMode) }
+    var showStats by remember(initialScene.id) { mutableStateOf(initialScene.showStats) }
     var stage by remember(initialScene.id) { mutableStateOf(initialScene.charactersOnStage) }
     var choices by remember(initialScene.id) { mutableStateOf(initialScene.choices) }
     var nextSceneId by remember(initialScene.id) { mutableStateOf(initialScene.nextSceneId) }
-    var entryEffects by remember(initialScene.id) { mutableStateOf(initialScene.entryStatEffects) }
+    var entryValues by remember(initialScene.id) { mutableStateOf(initialScene.entryStatValues) }
+
+    var galleryPickerStageIdx by remember { mutableStateOf<Int?>(null) }
+
+    val parsedNum = sceneNumberInput.trim().toIntOrNull() ?: initialScene.sceneNumber
+    val isDuplicateNumber = parsedNum > 0 && story.scenes.any { it.id != initialScene.id && it.sceneNumber == parsedNum }
+    val isInvalidNumber = parsedNum <= 0
 
     fun buildScene() = initialScene.copy(
+        sceneNumber = if (!isDuplicateNumber && !isInvalidNumber) parsedNum else initialScene.sceneNumber,
         title = title.trim().ifBlank { "Сцена" }.take(120),
         text = text.trim(),
         speakerId = speakerId,
         backgroundId = backgroundId,
         backgroundAnim = bgAnim,
         musicId = musicId,
+        musicPlayMode = musicPlayMode,
+        showStats = showStats,
         charactersOnStage = stage,
         choices = choices,
         nextSceneId = nextSceneId,
-        entryStatEffects = entryEffects.filterValues { it != 0 }
+        entryStatEffects = emptyMap(),
+        entryStatValues = entryValues.filterValues { it.isNotBlank() }
     )
 
     Column(
@@ -110,7 +142,6 @@ fun SceneEditorScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top App Bar
         Surface(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -118,7 +149,7 @@ fun SceneEditorScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -127,9 +158,11 @@ fun SceneEditorScreen(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                     }
                     Text(
-                        text = "Редактор сцены",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "Сцена #$parsedNum",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -162,6 +195,7 @@ fun SceneEditorScreen(
                             onSave(buildScene())
                             onBack()
                         },
+                        enabled = !isDuplicateNumber && !isInvalidNumber,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .padding(end = 4.dp)
@@ -169,7 +203,7 @@ fun SceneEditorScreen(
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Готово", fontWeight = FontWeight.Bold)
+                        Text("Готово", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }
@@ -183,17 +217,61 @@ fun SceneEditorScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Title & Dialogue Text
+            // 1. Unique ID, Title & Dialogue Text + Variables
             item {
-                EditorCard(title = "Текст и говорящий") {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it.take(120) },
-                        label = { Text("Заголовок сцены") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(10.dp))
+                EditorCard(title = "Текст, номер сцены и говорящий") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        OutlinedTextField(
+                            value = sceneNumberInput,
+                            onValueChange = { sceneNumberInput = it.filter { c -> c.isDigit() }.take(5) },
+                            label = { Text("№ ID") },
+                            singleLine = true,
+                            isError = isDuplicateNumber || isInvalidNumber,
+                            supportingText = when {
+                                isDuplicateNumber -> ({ Text("Занят!") })
+                                isInvalidNumber -> ({ Text("> 0") })
+                                else -> null
+                            },
+                            modifier = Modifier
+                                .width(92.dp)
+                                .testTag("scene_number_input")
+                        )
+                        OutlinedTextField(
+                            value = title,
+                            onValueChange = { title = it.take(120) },
+                            label = { Text("Заголовок сцены") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showStats = !showStats }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Checkbox(
+                            checked = showStats,
+                            onCheckedChange = { showStats = it },
+                            modifier = Modifier.testTag("scene_show_stats_checkbox")
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Показывать показатели в этой сцене",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Кто говорит (выберите «Автор» для текста без имени):",
                         style = MaterialTheme.typography.labelMedium,
@@ -228,12 +306,50 @@ fun SceneEditorScreen(
                             .fillMaxWidth()
                             .testTag("scene_text_input")
                     )
+
+                    if (story.stats.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Вставить переменную показателя в текст:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            story.stats.forEach { st ->
+                                val token = "\$${st.effectiveVarName()}"
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.clickable {
+                                        text = if (text.isEmpty() || text.endsWith(" ")) "$text$token" else "$text $token"
+                                    }
+                                ) {
+                                    Text(
+                                        text = "$token (${st.name})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             // 2. Background & Animation
             item {
                 EditorCard(title = "Фон и анимация сцены") {
+                    Text(
+                        text = "Для полного экрана на телефоне лучше всего подходит вертикальный фон 9:16.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -247,7 +363,7 @@ fun SceneEditorScreen(
                                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                 ),
                                 modifier = Modifier
-                                    .width(126.dp)
+                                    .width(134.dp)
                                     .clickable { backgroundId = bg.id }
                             ) {
                                 Column {
@@ -259,12 +375,13 @@ fun SceneEditorScreen(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(72.dp)
+                                            .height(76.dp)
                                     )
                                     Text(
                                         text = bg.name,
                                         style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(8.dp)
                                     )
                                 }
@@ -293,7 +410,7 @@ fun SceneEditorScreen(
                 }
             }
 
-            // 3. Music Track Assignment
+            // 3. Music Track & Play Mode (Once / Loop)
             item {
                 EditorCard(title = "Музыка в сцене") {
                     Row(
@@ -312,14 +429,39 @@ fun SceneEditorScreen(
                                 leadingIcon = {
                                     Icon(Icons.Rounded.MusicNote, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
-                                label = { Text(tr.name) }
+                                label = { Text(tr.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             )
+                        }
+                    }
+                    if (musicId.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Режим воспроизведения:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MusicPlayMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = musicPlayMode == mode,
+                                    onClick = { musicPlayMode = mode },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (mode == MusicPlayMode.LOOP) Icons.Rounded.Repeat else Icons.Rounded.RepeatOne,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text(mode.labelRu) }
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // 4. Characters on Stage (Position Left/Center/Right, Animation, Active Spotlight)
+            // 4. Characters on Stage + Searchable Gallery Image Picker
             item {
                 EditorCard(title = "Персонажи в кадре") {
                     if (story.characters.isEmpty()) {
@@ -330,13 +472,12 @@ fun SceneEditorScreen(
                         )
                     } else {
                         Text(
-                            text = "Добавьте одного или нескольких героев. Активный персонаж подсвечивается, остальные затеняются.",
+                            text = "Выберите героев и нужный образ из их галереи (поиск по названию изображения).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(10.dp))
 
-                        // Active toggle chips for cast
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -354,11 +495,13 @@ fun SceneEditorScreen(
                                                 1 -> CharacterPosition.RIGHT
                                                 else -> CharacterPosition.LEFT
                                             }
+                                            val firstImgId = ch.effectiveGallery().firstOrNull()?.id.orEmpty()
                                             stage + StageCharacter(
                                                 characterId = ch.id,
                                                 position = defaultPos,
                                                 animation = CharacterAnimation.FADE,
-                                                activeSpeaker = speakerId == ch.id
+                                                activeSpeaker = speakerId == ch.id,
+                                                imageId = firstImgId
                                             )
                                         }
                                     },
@@ -374,6 +517,8 @@ fun SceneEditorScreen(
 
                         stage.forEachIndexed { index, placement ->
                             val ch = story.characters.firstOrNull { it.id == placement.characterId } ?: return@forEachIndexed
+                            val resolvedImg = ch.resolveImage(placement.imageId)
+                                ?: CharacterImageItem(id = "fallback", name = "Основной", imageKey = ch.portraitKey)
                             val accent = parseHexColor(ch.accentColorHex)
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -389,19 +534,34 @@ fun SceneEditorScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            StoryImage(
-                                                assetKey = ch.portraitKey,
-                                                kind = AssetKind.CHARACTER,
-                                                mediaStore = mediaStore,
-                                                contentDescription = ch.name,
-                                                contentScale = ContentScale.Crop,
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .size(38.dp)
+                                                    .size(width = 42.dp, height = 54.dp)
                                                     .clip(RoundedCornerShape(10.dp))
-                                            )
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            ) {
+                                                CharacterSpriteImage(
+                                                    imageItem = resolvedImg,
+                                                    characterName = ch.name,
+                                                    mediaStore = mediaStore,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
                                             Spacer(Modifier.width(10.dp))
-                                            Text(ch.name, style = MaterialTheme.typography.titleSmall, color = accent)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(ch.name, style = MaterialTheme.typography.titleSmall, color = accent, maxLines = 1)
+                                                Text(
+                                                    text = "Образ: ${resolvedImg.name}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(
@@ -421,6 +581,24 @@ fun SceneEditorScreen(
                                             )
                                         }
                                     }
+
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { galleryPickerStageIdx = index },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("choose_gallery_image_${ch.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.Collections, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "Выбрать образ из галереи (${ch.effectiveGallery().size})",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
                                     Spacer(Modifier.height(8.dp))
                                     Text("Позиция:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -461,39 +639,71 @@ fun SceneEditorScreen(
                 }
             }
 
-            // 5. Stat Effects on Scene Entry
+            // 5. Manual Indicator Values + Predecessor Hints
             if (story.stats.isNotEmpty()) {
                 item {
-                    EditorCard(title = "Изменение показателей при входе") {
+                    EditorCard(title = "Значения показателей в этой сцене") {
+                        Text(
+                            text = "Оставьте поле пустым, чтобы сохранить предыдущее значение. Введите новое значение вручную, чтобы перезаписать его при входе в сцену.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+
                         story.stats.forEach { st ->
-                            val currentDelta = entryEffects[st.id] ?: 0
-                            Row(
+                            val currentVal = entryValues[st.id].orEmpty()
+                            val hints = remember(story.scenes, story.startSceneId, initialScene.id, st.id) {
+                                computePredecessorStatHints(story, initialScene.id, st)
+                            }
+                            val accent = parseHexColor(st.colorHex)
+
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(st.name, style = MaterialTheme.typography.bodyMedium)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { entryEffects = entryEffects + (st.id to (currentDelta - 10)) }
-                                    ) { Text("-10") }
-                                    Text(
-                                        text = if (currentDelta > 0) "+$currentDelta" else "$currentDelta",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = when {
-                                            currentDelta > 0 -> MaterialTheme.colorScheme.tertiary
-                                            currentDelta < 0 -> MaterialTheme.colorScheme.error
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                OutlinedTextField(
+                                    value = currentVal,
+                                    onValueChange = { raw ->
+                                        val cleaned = if (st.statType == StatType.NUMBER) {
+                                            raw.filter { c -> c.isDigit() || c == '-' }.take(8)
+                                        } else {
+                                            raw.take(80)
                                         }
+                                        entryValues = if (cleaned.isBlank()) {
+                                            entryValues - st.id
+                                        } else {
+                                            entryValues + (st.id to cleaned)
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "${st.name} (\$${st.effectiveVarName()}) • ${st.statType.labelRu}",
+                                            color = accent
+                                        )
+                                    },
+                                    placeholder = { Text("Без изменений") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                if (hints.isNotEmpty()) {
+                                    hints.forEach { hint ->
+                                        Text(
+                                            text = "Из сцены #${hint.sceneNumber} (${hint.sceneTitle}): ${hint.valueText}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                            modifier = Modifier.padding(start = 6.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Начальное значение проекта: ${st.defaultDisplayValue()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        modifier = Modifier.padding(start = 6.dp)
                                     )
-                                    OutlinedButton(
-                                        onClick = { entryEffects = entryEffects + (st.id to (currentDelta + 10)) }
-                                    ) { Text("+10") }
                                 }
                             }
                         }
@@ -523,7 +733,7 @@ fun SceneEditorScreen(
                             FilterChip(
                                 selected = nextSceneId == other.id,
                                 onClick = { nextSceneId = other.id },
-                                label = { Text(other.title) }
+                                label = { Text("#${other.sceneNumber} ${other.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             )
                         }
                     }
@@ -552,7 +762,7 @@ fun SceneEditorScreen(
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Выбор")
+                            Text("Выбор", maxLines = 1)
                         }
                     }
 
@@ -618,7 +828,7 @@ fun SceneEditorScreen(
                                                     it[idx] = ch.copy(targetSceneId = target.id)
                                                 }
                                             },
-                                            label = { Text(target.title) }
+                                            label = { Text("#${target.sceneNumber} ${target.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                         )
                                     }
                                 }
@@ -631,6 +841,143 @@ fun SceneEditorScreen(
             item { Spacer(Modifier.height(24.dp)) }
         }
     }
+
+    galleryPickerStageIdx?.let { stageIdx ->
+        val placement = stage.getOrNull(stageIdx)
+        val character = placement?.let { p -> story.characters.firstOrNull { it.id == p.characterId } }
+        if (placement != null && character != null) {
+            GalleryImagePickerDialog(
+                character = character,
+                selectedImageId = placement.imageId,
+                mediaStore = mediaStore,
+                onDismiss = { galleryPickerStageIdx = null },
+                onSelect = { chosen ->
+                    stage = stage.toMutableList().also {
+                        it[stageIdx] = placement.copy(imageId = chosen.id)
+                    }
+                    galleryPickerStageIdx = null
+                }
+            )
+        } else {
+            galleryPickerStageIdx = null
+        }
+    }
+}
+
+@Composable
+private fun GalleryImagePickerDialog(
+    character: CharacterDef,
+    selectedImageId: String,
+    mediaStore: MediaStoreManager,
+    onDismiss: () -> Unit,
+    onSelect: (CharacterImageItem) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val gallery = character.effectiveGallery()
+    val filtered = remember(gallery, query) {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) gallery else gallery.filter { it.name.lowercase().contains(q) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = { Text("Образ: ${character.name}", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Поиск по названию образа…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = "Образы не найдены.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { img ->
+                            val isSelected = img.id == selectedImageId ||
+                                (selectedImageId.isBlank() && img.id == gallery.firstOrNull()?.id)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(img) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 48.dp, height = 64.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    ) {
+                                        CharacterSpriteImage(
+                                            imageItem = img,
+                                            characterName = character.name,
+                                            mediaStore = mediaStore,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = img.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${img.fitMode.labelRu}${if (img.fadeBottom) " • плавный низ" else ""}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = "Выбрано",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
 }
 
 @Composable

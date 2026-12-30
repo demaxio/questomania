@@ -4,6 +4,8 @@ import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
 import com.example.model.CharacterAnimation
 import com.example.model.CharacterDef
+import com.example.model.CharacterFitMode
+import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
 import com.example.model.DialogueChoice
 import com.example.model.HudConfig
@@ -11,7 +13,9 @@ import com.example.model.MediaAsset
 import com.example.model.SceneNode
 import com.example.model.StageCharacter
 import com.example.model.StatDef
+import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.ZeroScenesConfig
 
 object StarterStory {
     const val STARTER_ID = "starter_glass_station"
@@ -46,19 +50,39 @@ object StarterStory {
             id = "char_alisa",
             name = "Алиса",
             accentColorHex = "#F4B860",
-            portraitKey = "builtin:char_alisa"
+            portraitKey = "builtin:char_alisa",
+            images = listOf(
+                CharacterImageItem(
+                    id = "img_alisa_main",
+                    name = "В плаще (основной)",
+                    imageKey = "builtin:char_alisa",
+                    fitMode = CharacterFitMode.FULL,
+                    fadeBottom = true
+                )
+            )
         )
         val marcus = CharacterDef(
             id = "char_marcus",
             name = "Маркус",
             accentColorHex = "#E07A70",
-            portraitKey = "builtin:char_marcus"
+            portraitKey = "builtin:char_marcus",
+            images = listOf(
+                CharacterImageItem(
+                    id = "img_marcus_main",
+                    name = "Архивариус",
+                    imageKey = "builtin:char_marcus",
+                    fitMode = CharacterFitMode.FULL,
+                    fadeBottom = true
+                )
+            )
         )
 
         val stats = listOf(
             StatDef(
                 id = "health",
-                name = "Здоровье",
+                name = "Энергия",
+                varName = "energy",
+                statType = StatType.NUMBER,
                 initialValue = 100,
                 minValue = 0,
                 maxValue = 100,
@@ -68,6 +92,8 @@ object StarterStory {
             StatDef(
                 id = "trust",
                 name = "Доверие",
+                varName = "trust",
+                statType = StatType.NUMBER,
                 initialValue = 40,
                 minValue = 0,
                 maxValue = 100,
@@ -77,6 +103,8 @@ object StarterStory {
             StatDef(
                 id = "clues",
                 name = "Улики",
+                varName = "clues",
+                statType = StatType.NUMBER,
                 initialValue = 1,
                 minValue = 0,
                 maxValue = 10,
@@ -88,18 +116,21 @@ object StarterStory {
         val scenes = listOf(
             SceneNode(
                 id = "scene_intro",
+                sceneNumber = 1,
                 title = "Полночь на перроне",
                 speakerId = "", // Author narration (no name box)
                 text = "Дождь мягко стучал по стеклянному куполу старого вокзала. Часы под аркой замерли на 23:59 — но издалека уже приближался тёплый золотой луч ночного экспресса.",
                 backgroundId = bgStation.id,
                 backgroundAnim = BackgroundAnimation.KEN_BURNS,
                 musicId = audioRain.id,
+                showStats = false,
                 charactersOnStage = emptyList(),
                 choices = emptyList(),
                 nextSceneId = "scene_alisa_arrives"
             ),
             SceneNode(
                 id = "scene_alisa_arrives",
+                sceneNumber = 2,
                 title = "Встреча с Алисой",
                 speakerId = alisa.id,
                 text = "Вы тоже получили билет без даты? Я собираю истории об этом поезде уже третий год, но впервые вижу, чтобы кто-то ещё вышел на эту платформу.",
@@ -133,6 +164,7 @@ object StarterStory {
             ),
             SceneNode(
                 id = "scene_rails_danger",
+                sceneNumber = 3,
                 title = "Искра на путях",
                 speakerId = "",
                 text = "Воздух резко охладел. Из-под мокрых шпал вырвалась синяя вспышка — вы отпрянули в последний миг, задев плечом чугунную ограду.",
@@ -153,6 +185,7 @@ object StarterStory {
             ),
             SceneNode(
                 id = "scene_marcus_joins",
+                sceneNumber = 4,
                 title = "Архивариус Маркус",
                 speakerId = marcus.id,
                 text = "Осторожнее с расписанием, гости. Этот поезд не возит пассажиров между городами — он перевозит непрожитые главы. Пойдёмте в Обсерваторию, пока стрелки не двинулись.",
@@ -178,6 +211,7 @@ object StarterStory {
             ),
             SceneNode(
                 id = "scene_observatory",
+                sceneNumber = 5,
                 title = "Зал звёздного архива",
                 speakerId = "",
                 text = "Тяжёлая дубовая дверь открылась в круглый зал под ночным куполом. Латунная астролябия медленно вращалась, отбрасывая золотые блики на тысячи корешков.",
@@ -203,6 +237,7 @@ object StarterStory {
             ),
             SceneNode(
                 id = "scene_argument",
+                sceneNumber = 6,
                 title = "Две версии истины",
                 speakerId = alisa.id,
                 text = "Маркус скрывает последнюю страницу дневника. Если мы откроем астролябию сейчас, поезд вернётся в настоящий мир — но кто знает, что исчезнет вместе с ним?",
@@ -249,6 +284,7 @@ object StarterStory {
             ),
             SceneNode(
                 id = "scene_ending_dawn",
+                sceneNumber = 7,
                 title = "Финал: Новый рассвет",
                 speakerId = alisa.id,
                 text = "Стрелки часов наконец шагнули на 00:00. Стеклянный купол озарился первым светом утра, и вы вышли на знакомый проспект с блокнотом, полным новых историй.",
@@ -268,6 +304,7 @@ object StarterStory {
             ),
             SceneNode(
                 id = "scene_ending_keeper",
+                sceneNumber = 8,
                 title = "Финал: Хранитель времени",
                 speakerId = marcus.id,
                 text = "Вы приняли ключи от Обсерватории. Снаружи время течёт рекой, но здесь каждая недосказанная история ждёт своего читателя при свете латунных ламп.",
@@ -287,6 +324,7 @@ object StarterStory {
             ),
             SceneNode(
                 id = "scene_ending_author",
+                sceneNumber = 9,
                 title = "Финал: Автор судьбы",
                 speakerId = "",
                 text = "Вы взяли перо и вписали строки, которых не было ни в одном архиве. Астролябия вспыхнула мягким золотом — теперь именно вы решаете, как продолжится эта история. Попробуйте изменить сцены прямо в Редакторе!",
@@ -328,6 +366,13 @@ object StarterStory {
                 typewriterSpeed = 24,
                 dialogueBoxOpacity = 0.9f
             ),
+            zeroScenes = ZeroScenesConfig(
+                menuEnabled = true,
+                newGameEnabled = true,
+                continueEnabled = true,
+                helpEnabled = true,
+                authorsEnabled = true
+            ),
             stats = stats,
             characters = listOf(alisa, marcus),
             backgrounds = listOf(bgStation, bgLibrary),
@@ -351,8 +396,10 @@ object StarterStory {
             hudConfig = HudConfig(),
             stats = listOf(
                 StatDef(
-                    id = "health",
-                    name = "Здоровье",
+                    id = "energy",
+                    name = "Энергия",
+                    varName = "energy",
+                    statType = StatType.NUMBER,
                     initialValue = 100,
                     minValue = 0,
                     maxValue = 100,
@@ -386,12 +433,14 @@ object StarterStory {
             scenes = listOf(
                 SceneNode(
                     id = sceneId,
+                    sceneNumber = 1,
                     title = "Первая сцена",
                     speakerId = "",
-                    text = "Здесь начинается ваша история. Нажмите «Изменить сцену», чтобы добавить персонажей, фоны, музыку и ветвления.",
+                    text = "Здесь начинается ваша история. Нажмите на сцену, чтобы добавить персонажей, фоны, музыку и ветвления.",
                     backgroundId = bgId,
                     backgroundAnim = BackgroundAnimation.FADE,
                     musicId = "",
+                    showStats = true,
                     charactersOnStage = emptyList(),
                     choices = emptyList(),
                     nextSceneId = ""

@@ -77,6 +77,18 @@ class MediaStoreManager(private val context: Context) {
         else -> null
     }
 
+    fun getImageDimensions(assetKey: String, kind: AssetKind): Pair<Int, Int>? = runCatching {
+        val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val resId = resolveDrawableRes(assetKey)
+        if (resId != null) {
+            android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
+        } else {
+            val file = resolveLocalFile(assetKey, kind) ?: return@runCatching null
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+        }
+        if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+    }.getOrNull()
+
     private fun queryDisplayName(uri: Uri): String? = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor ->

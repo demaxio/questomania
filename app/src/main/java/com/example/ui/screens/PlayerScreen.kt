@@ -71,15 +71,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PlayArrow
 import com.example.data.MediaStoreManager
+import com.example.data.interpolateVariables
+import com.example.model.AssetKind
+import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
 import com.example.model.CloudSaveSlot
 import com.example.model.DialogueChoice
+import com.example.model.StatType
 import com.example.model.StoryProject
 import com.example.ui.components.AnimatedCharacterSprite
 import com.example.ui.components.AnimatedStageBackground
+import com.example.ui.components.StoryImage
 import com.example.ui.components.parseHexColor
 import com.example.ui.viewmodel.PlaybackState
+import com.example.ui.viewmodel.ZeroScreenMode
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -95,10 +107,48 @@ fun PlayerScreen(
     onSaveSlot: (String) -> Unit,
     onLoadSave: (CloudSaveSlot) -> Unit,
     onRestart: () -> Unit,
+    onStartNewGameFromMenu: () -> Unit = {},
+    onOpenSavesFromMenu: () -> Unit = {},
+    onSetZeroScreen: (ZeroScreenMode) -> Unit = {},
     onEditCurrentScene: (String) -> Unit,
     onClose: () -> Unit
 ) {
-    BackHandler(onBack = onClose)
+    BackHandler {
+        when (playback.zeroScreen) {
+            ZeroScreenMode.HELP, ZeroScreenMode.AUTHORS -> onSetZeroScreen(ZeroScreenMode.MENU)
+            else -> onClose()
+        }
+    }
+
+    // Zero scenes (Menu / Help / Authors)
+    if (playback.zeroScreen == ZeroScreenMode.MENU) {
+        ZeroMenuOverlay(
+            story = story,
+            mediaStore = mediaStore,
+            onNewGame = onStartNewGameFromMenu,
+            onContinue = onOpenSavesFromMenu,
+            onHelp = { onSetZeroScreen(ZeroScreenMode.HELP) },
+            onAuthors = { onSetZeroScreen(ZeroScreenMode.AUTHORS) },
+            onClose = onClose
+        )
+        return
+    }
+    if (playback.zeroScreen == ZeroScreenMode.HELP) {
+        ZeroInfoSubScene(
+            title = story.zeroScenes.helpTitle.ifBlank { "Помощь" },
+            body = story.zeroScenes.helpText,
+            onBack = { onSetZeroScreen(ZeroScreenMode.MENU) }
+        )
+        return
+    }
+    if (playback.zeroScreen == ZeroScreenMode.AUTHORS) {
+        ZeroInfoSubScene(
+            title = story.zeroScenes.authorsTitle.ifBlank { "Авторы" },
+            body = story.zeroScenes.authorsText,
+            onBack = { onSetZeroScreen(ZeroScreenMode.MENU) }
+        )
+        return
+    }
 
     val scene = story.scenes.firstOrNull { it.id == playback.currentSceneId }
         ?: story.scenes.firstOrNull()
@@ -110,9 +160,11 @@ fun PlayerScreen(
     val speaker = story.characters.firstOrNull { it.id == scene.speakerId }
     val showSpeakerBadge = story.hudConfig.showCharacterNames && speaker != null
 
-    // Typewriter animation
-    var revealedChars by remember(scene.id) { mutableIntStateOf(0) }
-    val fullText = scene.text
+    // Interpolate $varName tokens in dialogue text
+    val fullText = remember(scene.id, scene.text, playback.statValues, playback.statTextValues, story.stats) {
+        interpolateVariables(scene.text, story.stats, playback.statValues, playback.statTextValues)
+    }
+    var revealedChars by remember(scene.id, fullText) { mutableIntStateOf(0) }
     val speedMs = story.hudConfig.typewriterSpeed
 
     LaunchedEffect(scene.id, fullText, speedMs) {
@@ -195,8 +247,13 @@ fun PlayerScreen(
                     else -> 0.78f
                 }
 
+                val resolvedImage = ch.resolveImage(placement.imageId) ?: CharacterImageItem(
+                    id = "${ch.id}_fallback",
+                    name = ch.name,
+                    imageKey = ch.portraitKey
+                )
                 AnimatedCharacterSprite(
-                    assetKey = ch.portraitKey,
+                    imageItem = resolvedImage,
                     characterName = ch.name,
                     accentHex = ch.accentColorHex,
                     sceneId = scene.id,
@@ -245,8 +302,9 @@ fun PlayerScreen(
                         }
                         if (story.hudConfig.showSceneCounter) {
                             val idx = (story.scenes.indexOfFirst { it.id == scene.id } + 1).coerceAtLeast(1)
+                            val numLabel = if (scene.sceneNumber > 0) "#${scene.sceneNumber}" else "$idx"
                             Text(
-                                text = "$idx / ${story.scenes.size}",
+                                text = "$numLabel • $idx/${story.scenes.size}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(end = 14.dp)
@@ -305,9 +363,9 @@ fun PlayerScreen(
                 }
             }
 
-            // Optional Health & Custom Stats Overlay (adaptive wrapping)
+            // Per-scene Indicators Overlay (driven by scene.showStats checkbox!)
             AnimatedVisibility(
-                visible = showHudQuick && (story.hudConfig.showStatsBar || story.hudConfig.showHealthBar) && story.stats.isNotEmpty(),
+                visible = showHudQuick && scene.showStats && story.stats.isNotEmpty(),
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -319,56 +377,47 @@ fun PlayerScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     story.stats.forEach { st ->
-                        val isHealth = st.id.equals("health", ignoreCase = true) ||
-                            st.name.contains("здоров", ignoreCase = true)
-                        if (isHealth && !story.hudConfig.showHealthBar) return@forEach
-                        if (!isHealth && !story.hudConfig.showStatsBar) return@forEach
-
-                        val currentVal = playback.statValues[st.id] ?: st.initialValue
                         val color = parseHexColor(st.colorHex)
-                        val fraction = if (st.maxValue > st.minValue) {
-                            ((currentVal - st.minValue).toFloat() / (st.maxValue - st.minValue)).coerceIn(0f, 1f)
+                        val isText = st.statType == StatType.TEXT
+                        val currentNum = playback.statValues[st.id] ?: st.initialValue
+                        val currentStr = if (isText) {
+                            playback.statTextValues[st.id] ?: st.initialTextValue
+                        } else {
+                            currentNum.toString()
+                        }
+                        val fraction = if (!isText && st.maxValue > st.minValue) {
+                            ((currentNum - st.minValue).toFloat() / (st.maxValue - st.minValue)).coerceIn(0f, 1f)
                         } else 0f
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
                             border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
-                            modifier = if (st.displayAsBar) Modifier.widthIn(min = 104.dp, max = 180.dp) else Modifier
+                            modifier = if (!isText && st.displayAsBar) Modifier.widthIn(min = 104.dp, max = 180.dp) else Modifier
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (isHealth) {
-                                            Icon(
-                                                Icons.Rounded.Favorite,
-                                                contentDescription = null,
-                                                tint = color,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                        }
-                                        Text(
-                                            text = st.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                    Text(
+                                        text = st.name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = "$currentVal",
+                                        text = currentStr.ifBlank { "—" },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = color,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (st.displayAsBar) {
+                                if (!isText && st.displayAsBar) {
                                     Spacer(Modifier.height(4.dp))
                                     LinearProgressIndicator(
                                         progress = { fraction },
@@ -436,15 +485,16 @@ fun PlayerScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val choiceLabel = interpolateVariables(choice.text, story.stats, playback.statValues, playback.statTextValues)
                                     Text(
-                                        text = choice.text,
+                                        text = choiceLabel,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     if (choice.badgeText.isNotBlank()) {
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = choice.badgeText,
+                                            text = interpolateVariables(choice.badgeText, story.stats, playback.statValues, playback.statTextValues),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.tertiary
                                         )
@@ -766,4 +816,203 @@ private fun SceneHistoryDialog(
             TextButton(onClick = onDismiss) { Text("Понятно") }
         }
     )
+}
+
+@Composable
+private fun ZeroMenuOverlay(
+    story: StoryProject,
+    mediaStore: MediaStoreManager,
+    onNewGame: () -> Unit,
+    onContinue: () -> Unit,
+    onHelp: () -> Unit,
+    onAuthors: () -> Unit,
+    onClose: () -> Unit
+) {
+    val cfg = story.zeroScenes
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        StoryImage(
+            assetKey = story.coverKey,
+            kind = AssetKind.BACKGROUND,
+            mediaStore = mediaStore,
+            contentDescription = story.title,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color(0xAA0E0B1A),
+                        0.45f to Color(0xC80E0B1A),
+                        1f to Color(0xF50E0B1A)
+                    )
+                )
+        )
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(12.dp)
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Закрыть",
+                tint = Color.White
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = "МЕНЮ ПРОЕКТА",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Text(
+                text = story.title,
+                style = MaterialTheme.typography.headlineLarge,
+                color = Color.White,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            if (story.synopsis.isNotBlank()) {
+                Text(
+                    text = story.synopsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.8f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            if (cfg.newGameEnabled) {
+                Button(
+                    onClick = onNewGame,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("zero_menu_new_game")
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Новая игра", fontWeight = FontWeight.Bold)
+                }
+            }
+            if (cfg.continueEnabled) {
+                OutlinedButton(
+                    onClick = onContinue,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("zero_menu_continue")
+                ) {
+                    Icon(Icons.Rounded.Bookmark, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Продолжить")
+                }
+            }
+            if (cfg.helpEnabled) {
+                OutlinedButton(
+                    onClick = onHelp,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("zero_menu_help")
+                ) {
+                    Icon(Icons.Rounded.HelpOutline, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(cfg.helpTitle.ifBlank { "Помощь" })
+                }
+            }
+            if (cfg.authorsEnabled) {
+                OutlinedButton(
+                    onClick = onAuthors,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("zero_menu_authors")
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(cfg.authorsTitle.ifBlank { "Авторы" })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZeroInfoSubScene(
+    title: String,
+    body: String,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(24.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.height(16.dp))
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
+            ) {
+                Text(
+                    text = body.ifBlank { "Текст пока не добавлен." },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = onBack,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .testTag("zero_subscene_back")
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Назад", fontWeight = FontWeight.Bold)
+        }
+    }
 }

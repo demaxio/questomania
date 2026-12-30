@@ -6,14 +6,20 @@ import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
 import com.example.model.CharacterAnimation
 import com.example.model.CharacterDef
+import com.example.model.CharacterFitMode
+import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
+import com.example.model.CropPreset
 import com.example.model.DialogueChoice
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
+import com.example.model.MusicPlayMode
 import com.example.model.SceneNode
 import com.example.model.StageCharacter
 import com.example.model.StatDef
+import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.ZeroScenesConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -178,11 +184,40 @@ class ProjectImporter(
                                 ?: origKey.takeIf { it.startsWith("builtin:") }
                                 ?: "builtin:char_alisa"
                         }
+                        val imagesArr = obj.optJSONArray("images")
+                        val gallery = mutableListOf<CharacterImageItem>()
+                        if (imagesArr != null) {
+                            for (j in 0 until imagesArr.length()) {
+                                val imObj = imagesArr.optJSONObject(j) ?: continue
+                                val imgId = imObj.optString("id").ifBlank { "${id}_img_$j" }
+                                val imgOrigKey = imObj.optString("imageKey")
+                                val imgKey = if (imgOrigKey.startsWith("builtin:") && mediaStore.resolveDrawableRes(imgOrigKey) != null) {
+                                    imgOrigKey
+                                } else {
+                                    copyExtracted(extractedChars["${id}_${imgId}"], charDir, "char")
+                                        ?: copyExtracted(extractedChars[id], charDir, "char")
+                                        ?: imgOrigKey.takeIf { it.startsWith("builtin:") }
+                                        ?: key
+                                }
+                                gallery += CharacterImageItem(
+                                    id = imgId,
+                                    name = imObj.optString("name").ifBlank { "Образ ${j + 1}" },
+                                    imageKey = imgKey,
+                                    fitMode = CharacterFitMode.fromRaw(imObj.optString("fitMode")),
+                                    cropPreset = CropPreset.fromRaw(imObj.optString("cropPreset")),
+                                    cropZoom = imObj.optDouble("cropZoom", 1.0).toFloat().coerceIn(1f, 3f),
+                                    cropOffsetX = imObj.optDouble("cropOffsetX", 0.0).toFloat().coerceIn(-1f, 1f),
+                                    cropOffsetY = imObj.optDouble("cropOffsetY", 0.0).toFloat().coerceIn(-1f, 1f),
+                                    fadeBottom = imObj.optBoolean("fadeBottom", false)
+                                )
+                            }
+                        }
                         characters += CharacterDef(
                             id = id,
                             name = obj.optString("name").ifBlank { "Персонаж ${i + 1}" }.take(40),
                             accentColorHex = obj.optString("accentColorHex").ifBlank { "#F4B860" },
-                            portraitKey = key
+                            portraitKey = gallery.firstOrNull()?.imageKey ?: key,
+                            images = gallery
                         )
                     }
                 }
@@ -196,7 +231,10 @@ class ProjectImporter(
                         stats += StatDef(
                             id = obj.optString("id").ifBlank { "stat_$i" },
                             name = obj.optString("name").ifBlank { "Показатель" }.take(32),
+                            varName = obj.optString("varName"),
+                            statType = StatType.fromRaw(obj.optString("statType")),
                             initialValue = obj.optInt("initialValue", 100),
+                            initialTextValue = obj.optString("initialTextValue"),
                             minValue = obj.optInt("minValue", 0),
                             maxValue = obj.optInt("maxValue", 100).coerceAtLeast(1),
                             colorHex = obj.optString("colorHex").ifBlank { "#E07A70" },
@@ -218,9 +256,24 @@ class ProjectImporter(
                     )
                 } else HudConfig()
 
+                val zeroObj = root.optJSONObject("zeroScenes")
+                val zeroScenes = if (zeroObj != null) {
+                    ZeroScenesConfig(
+                        menuEnabled = zeroObj.optBoolean("menuEnabled", false),
+                        newGameEnabled = zeroObj.optBoolean("newGameEnabled", true),
+                        continueEnabled = zeroObj.optBoolean("continueEnabled", true),
+                        helpEnabled = zeroObj.optBoolean("helpEnabled", true),
+                        helpTitle = zeroObj.optString("helpTitle", "Помощь"),
+                        helpText = zeroObj.optString("helpText", ""),
+                        authorsEnabled = zeroObj.optBoolean("authorsEnabled", true),
+                        authorsTitle = zeroObj.optString("authorsTitle", "Авторы"),
+                        authorsText = zeroObj.optString("authorsText", "")
+                    )
+                } else ZeroScenesConfig()
+
                 // Parse scenes
                 val sceneArray = root.optJSONArray("scenes")
-                val scenes = mutableListOf<SceneNode>()
+                val rawScenes = mutableListOf<SceneNode>()
                 if (sceneArray != null) {
                     for (i in 0 until sceneArray.length()) {
                         val obj = sceneArray.optJSONObject(i) ?: continue
@@ -231,6 +284,7 @@ class ProjectImporter(
                                 val stObj = stageArr.optJSONObject(j) ?: continue
                                 stage += StageCharacter(
                                     characterId = stObj.optString("characterId"),
+                                    imageId = stObj.optString("imageId"),
                                     position = CharacterPosition.fromRaw(stObj.optString("position")),
                                     animation = CharacterAnimation.fromRaw(stObj.optString("animation")),
                                     activeSpeaker = stObj.optBoolean("activeSpeaker", false)
@@ -246,11 +300,15 @@ class ProjectImporter(
                                 val effObj = cObj.optJSONObject("statEffects")
                                 val eff = mutableMapOf<String, Int>()
                                 effObj?.keys()?.forEach { k -> eff[k] = effObj.optInt(k, 0) }
+                                val setObj = cObj.optJSONObject("statSetValues")
+                                val setVals = mutableMapOf<String, String>()
+                                setObj?.keys()?.forEach { k -> setVals[k] = setObj.optString(k) }
                                 choices += DialogueChoice(
                                     id = cObj.optString("id").ifBlank { "ch_${i}_$j" },
                                     text = cObj.optString("text"),
                                     targetSceneId = cObj.optString("targetSceneId"),
                                     statEffects = eff,
+                                    statSetValues = setVals,
                                     badgeText = cObj.optString("badgeText")
                                 )
                             }
@@ -260,25 +318,39 @@ class ProjectImporter(
                         val entryEff = mutableMapOf<String, Int>()
                         entryObj?.keys()?.forEach { k -> entryEff[k] = entryObj.optInt(k, 0) }
 
-                        scenes += SceneNode(
+                        val entryValObj = obj.optJSONObject("entryStatValues")
+                        val entryVals = mutableMapOf<String, String>()
+                        entryValObj?.keys()?.forEach { k -> entryVals[k] = entryValObj.optString(k) }
+
+                        rawScenes += SceneNode(
                             id = obj.optString("id").ifBlank { "scene_$i" },
+                            sceneNumber = obj.optInt("sceneNumber", 0),
                             title = obj.optString("title").ifBlank { "Сцена ${i + 1}" }.take(120),
                             speakerId = obj.optString("speakerId"),
                             text = obj.optString("text"),
                             backgroundId = obj.optString("backgroundId"),
                             backgroundAnim = BackgroundAnimation.fromRaw(obj.optString("backgroundAnim")),
                             musicId = obj.optString("musicId"),
+                            musicPlayMode = MusicPlayMode.fromRaw(obj.optString("musicPlayMode")),
+                            showStats = obj.optBoolean("showStats", true),
                             charactersOnStage = stage,
                             choices = choices,
                             nextSceneId = obj.optString("nextSceneId"),
-                            entryStatEffects = entryEff
+                            entryStatEffects = entryEff,
+                            entryStatValues = entryVals
                         )
                     }
                 }
 
+                val scenes = ensureUniqueSceneNumbers(rawScenes)
                 if (scenes.isEmpty()) error("В проекте нет ни одной сцены")
 
-                val coverKey = backgrounds.firstOrNull()?.assetKey ?: "builtin:bg_station"
+                val coverOrigKey = root.optString("coverKey")
+                val coverKey = when {
+                    coverOrigKey.startsWith("builtin:") && mediaStore.resolveDrawableRes(coverOrigKey) != null -> coverOrigKey
+                    extractedBgs.containsKey("cover_main") -> copyExtracted(extractedBgs["cover_main"], bgDir, "cover") ?: backgrounds.firstOrNull()?.assetKey ?: "builtin:bg_station"
+                    else -> backgrounds.firstOrNull()?.assetKey ?: "builtin:bg_station"
+                }
                 val story = StoryProject(
                     id = root.optString("id").ifBlank { "imported_$stamp" },
                     userId = userId,
@@ -288,6 +360,7 @@ class ProjectImporter(
                     coverKey = coverKey,
                     startSceneId = root.optString("startSceneId").ifBlank { scenes.first().id },
                     hudConfig = hudConfig,
+                    zeroScenes = zeroScenes,
                     stats = stats,
                     characters = characters,
                     backgrounds = backgrounds,

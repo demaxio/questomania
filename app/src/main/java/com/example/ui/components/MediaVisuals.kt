@@ -30,10 +30,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -45,6 +49,8 @@ import com.example.data.MediaStoreManager
 import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
 import com.example.model.CharacterAnimation
+import com.example.model.CharacterFitMode
+import com.example.model.CharacterImageItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -183,8 +189,84 @@ fun AnimatedStageBackground(
 }
 
 @Composable
+fun CharacterSpriteImage(
+    imageItem: CharacterImageItem,
+    characterName: String,
+    mediaStore: MediaStoreManager,
+    modifier: Modifier = Modifier,
+    colorFilter: ColorFilter? = null,
+    isActive: Boolean = true,
+    dimOthers: Boolean = false,
+    accentColor: Color = Color(0xFFF4B860)
+) {
+    val fadeMod = if (imageItem.fadeBottom) {
+        Modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Black,
+                        0.68f to Color.Black,
+                        1f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    } else {
+        Modifier
+    }
+
+    val scaleMode = if (imageItem.fitMode == CharacterFitMode.CROP) ContentScale.Crop else ContentScale.Fit
+    val ratio = imageItem.cropPreset.ratio
+    val isCrop = imageItem.fitMode == CharacterFitMode.CROP
+    val borderMod = if (isCrop && imageItem.imageKey.startsWith("local:") && !imageItem.fadeBottom) {
+        if (isActive && dimOthers) Modifier.border(2.dp, accentColor, RoundedCornerShape(18.dp))
+        else Modifier.border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        val frameMod = Modifier
+            .then(
+                if (isCrop && ratio != null) Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = true)
+                else Modifier.fillMaxSize()
+            )
+            .then(if (isCrop && !imageItem.fadeBottom) Modifier.clip(RoundedCornerShape(18.dp)) else Modifier.clip(RoundedCornerShape(4.dp)))
+            .then(borderMod)
+            .then(fadeMod)
+
+        Box(modifier = frameMod, contentAlignment = Alignment.BottomCenter) {
+            StoryImage(
+                assetKey = imageItem.imageKey,
+                kind = AssetKind.CHARACTER,
+                mediaStore = mediaStore,
+                contentDescription = characterName,
+                contentScale = scaleMode,
+                colorFilter = colorFilter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (isCrop) {
+                            val z = imageItem.cropZoom.coerceIn(1f, 3f)
+                            scaleX = z
+                            scaleY = z
+                            translationX = imageItem.cropOffsetX * size.width * 0.35f
+                            translationY = imageItem.cropOffsetY * size.height * 0.35f
+                        }
+                    }
+            )
+        }
+    }
+}
+
+@Composable
 fun AnimatedCharacterSprite(
-    assetKey: String,
+    imageItem: CharacterImageItem,
     characterName: String,
     accentHex: String,
     sceneId: String,
@@ -194,6 +276,7 @@ fun AnimatedCharacterSprite(
     mediaStore: MediaStoreManager,
     modifier: Modifier = Modifier
 ) {
+    val assetKey = imageItem.imageKey
     val enterAlpha = remember(sceneId, assetKey, animation) {
         Animatable(if (animation == CharacterAnimation.NONE) 1f else 0f)
     }
@@ -272,7 +355,6 @@ fun AnimatedCharacterSprite(
         }
     }
 
-    val isLocalFile = assetKey.startsWith("local:")
     val accentColor = remember(accentHex) { parseHexColor(accentHex) }
 
     Box(
@@ -285,39 +367,18 @@ fun AnimatedCharacterSprite(
                 scaleY = enterScale.value * focusScale
             }
     ) {
-        if (isLocalFile) {
-            // Custom user-uploaded photos get a sleek framed portrait card with spotlight ring
-            val borderModifier = if (isActive && dimOthers) {
-                Modifier.border(2.5.dp, accentColor, RoundedCornerShape(20.dp))
-            } else {
-                Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
-            }
-            StoryImage(
-                assetKey = assetKey,
-                kind = AssetKind.CHARACTER,
-                mediaStore = mediaStore,
-                contentDescription = characterName,
-                contentScale = ContentScale.Crop,
-                colorFilter = if (!isActive && dimOthers) ColorFilter.colorMatrix(dimMatrix) else null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 14.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .then(borderModifier)
-            )
-        } else {
-            StoryImage(
-                assetKey = assetKey,
-                kind = AssetKind.CHARACTER,
-                mediaStore = mediaStore,
-                contentDescription = characterName,
-                contentScale = ContentScale.Fit,
-                colorFilter = if (!isActive && dimOthers) ColorFilter.colorMatrix(dimMatrix) else null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(1f)
-            )
-        }
+        CharacterSpriteImage(
+            imageItem = imageItem,
+            characterName = characterName,
+            mediaStore = mediaStore,
+            colorFilter = if (!isActive && dimOthers) ColorFilter.colorMatrix(dimMatrix) else null,
+            isActive = isActive,
+            dimOthers = dimOthers,
+            accentColor = accentColor,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(1f)
+        )
     }
 }
 

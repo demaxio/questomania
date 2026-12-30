@@ -107,9 +107,10 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
-          'sceneCount', 'characterCount', 'hudConfig', 'stats', 'characters',
+          'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'stats', 'characters',
           'backgrounds', 'audioTracks', 'scenes', 'createdAt', 'updatedAt'
         ]) &&
+        (!('zeroScenes' in incoming()) || incoming().zeroScenes is map) &&
         isValidStoryProject(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -117,9 +118,10 @@ service cloud.firestore {
         isValidStoryProject(incoming(), userId) &&
         incoming().userId == existing().userId &&
         incoming().createdAt == existing().createdAt &&
+        (!('zeroScenes' in incoming()) || incoming().zeroScenes is map) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
-          'sceneCount', 'characterCount', 'hudConfig', 'stats', 'characters',
+          'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'stats', 'characters',
           'backgrounds', 'audioTracks', 'scenes', 'updatedAt'
         ]);
 
@@ -140,9 +142,10 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'storyId', 'storyTitle', 'slotLabel', 'sceneId',
-          'sceneTitle', 'scenePreview', 'statValues', 'visitedSceneIds',
+          'sceneTitle', 'scenePreview', 'statValues', 'statTextValues', 'visitedSceneIds',
           'autoSave', 'createdAt', 'updatedAt'
         ]) &&
+        (!('statTextValues' in incoming()) || (incoming().statTextValues is map && incoming().statTextValues.size() <= 25)) &&
         isValidCloudSaveSlot(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -151,9 +154,10 @@ service cloud.firestore {
         incoming().userId == existing().userId &&
         incoming().storyId == existing().storyId &&
         incoming().createdAt == existing().createdAt &&
+        (!('statTextValues' in incoming()) || (incoming().statTextValues is map && incoming().statTextValues.size() <= 25)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'storyTitle', 'slotLabel', 'sceneId', 'sceneTitle', 'scenePreview',
-          'statValues', 'visitedSceneIds', 'autoSave', 'updatedAt'
+          'statValues', 'statTextValues', 'visitedSceneIds', 'autoSave', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(saveId);

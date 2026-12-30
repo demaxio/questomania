@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,11 +35,17 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,24 +63,36 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.data.MediaStoreManager
+import com.example.data.formatAspectRatioInfo
+import com.example.data.matchesSceneQuery
 import com.example.model.AssetKind
 import com.example.model.CharacterDef
+import com.example.model.CharacterImageItem
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
+import com.example.model.MusicPlayMode
 import com.example.model.StatDef
+import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.ZeroScenesConfig
 import com.example.ui.components.StoryImage
 import com.example.ui.components.parseHexColor
 import com.example.ui.viewmodel.EditorSection
@@ -91,13 +110,16 @@ fun EditorScreen(
     onExportStory: (StoryProject) -> Unit,
     onAddScene: () -> Unit,
     onEditScene: (String) -> Unit,
+    onReorderScenes: (Int, Int) -> Unit = { _, _ -> },
     onSetStartScene: (String) -> Unit,
     onOpenMindmap: () -> Unit,
     onUpsertCharacter: (CharacterDef) -> Unit,
     onDeleteCharacter: (String) -> Unit,
+    onOpenCharacterGallery: (String) -> Unit = {},
     onUpsertStat: (StatDef) -> Unit,
     onDeleteStat: (String) -> Unit,
     onUpdateHudConfig: (HudConfig) -> Unit,
+    onUpdateZeroScenes: (ZeroScenesConfig) -> Unit = {},
     onImportAsset: (Uri, AssetKind, String?) -> Unit,
     onDeleteAsset: (MediaAsset) -> Unit,
     onPreviewAudio: (String) -> Unit,
@@ -117,14 +139,12 @@ fun EditorScreen(
 
     var targetCharIdForPhoto by remember { mutableStateOf<String?>(null) }
 
-    // Zero-permission Android Photo Picker for Backgrounds
     val bgPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) onImportAsset(uri, AssetKind.BACKGROUND, null)
     }
 
-    // Zero-permission Android Photo Picker for Character Portraits
     val charPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -133,7 +153,6 @@ fun EditorScreen(
         targetCharIdForPhoto = null
     }
 
-    // Zero-permission SAF Audio Picker for Music
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -145,7 +164,6 @@ fun EditorScreen(
             .fillMaxSize()
             .widthIn(max = 760.dp)
     ) {
-        // Header with Story Title, Play, Export
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -189,12 +207,11 @@ fun EditorScreen(
                 ) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Тест", fontWeight = FontWeight.Bold)
+                    Text("Тест", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
 
-        // Sub-navigation chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -206,7 +223,7 @@ fun EditorScreen(
                 FilterChip(
                     selected = section == sec,
                     onClick = { onSelectSection(sec) },
-                    label = { Text(sec.labelRu) },
+                    label = { Text(sec.labelRu, maxLines = 1) },
                     modifier = Modifier.testTag("editor_tab_${sec.name.lowercase()}")
                 )
             }
@@ -218,8 +235,10 @@ fun EditorScreen(
                 mediaStore = mediaStore,
                 onAddScene = onAddScene,
                 onEditScene = onEditScene,
+                onReorderScenes = onReorderScenes,
                 onSetStartScene = onSetStartScene,
-                onOpenMindmap = onOpenMindmap
+                onOpenMindmap = onOpenMindmap,
+                onOpenMenuSettings = { onSelectSection(EditorSection.HUD) }
             )
 
             EditorSection.CHARACTERS -> CharactersTab(
@@ -227,6 +246,7 @@ fun EditorScreen(
                 mediaStore = mediaStore,
                 onUpsertCharacter = onUpsertCharacter,
                 onDeleteCharacter = onDeleteCharacter,
+                onOpenGallery = onOpenCharacterGallery,
                 onPickPortrait = { charId ->
                     targetCharIdForPhoto = charId
                     charPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -250,6 +270,7 @@ fun EditorScreen(
             EditorSection.HUD -> HudAndStatsTab(
                 story = story,
                 onUpdateHudConfig = onUpdateHudConfig,
+                onUpdateZeroScenes = onUpdateZeroScenes,
                 onUpsertStat = onUpsertStat,
                 onDeleteStat = onDeleteStat
             )
@@ -264,9 +285,22 @@ private fun ScenesTab(
     mediaStore: MediaStoreManager,
     onAddScene: () -> Unit,
     onEditScene: (String) -> Unit,
+    onReorderScenes: (Int, Int) -> Unit,
     onSetStartScene: (String) -> Unit,
-    onOpenMindmap: () -> Unit
+    onOpenMindmap: () -> Unit,
+    onOpenMenuSettings: () -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredScenes = remember(story.scenes, searchQuery) {
+        if (searchQuery.isBlank()) story.scenes
+        else story.scenes.filter { matchesSceneQuery(it, searchQuery) }
+    }
+    val canDragReorder = searchQuery.isBlank() && story.scenes.size > 1
+
+    var draggedIndex by remember { mutableIntStateOf(-1) }
+    var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
+    var rowHeightPx by remember { mutableFloatStateOf(160f) }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -274,7 +308,7 @@ private fun ScenesTab(
         item {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
@@ -293,32 +327,77 @@ private fun ScenesTab(
                 ) {
                     Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Карта ветвлений", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Карта ветвлений", maxLines = 1)
                 }
+                FilterChip(
+                    selected = story.zeroScenes.menuEnabled,
+                    onClick = onOpenMenuSettings,
+                    leadingIcon = { Icon(Icons.Rounded.Home, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(if (story.zeroScenes.menuEnabled) "Меню: вкл" else "Без меню", maxLines = 1) }
+                )
             }
         }
 
-        itemsIndexed(story.scenes, key = { _, sc -> sc.id }) { idx, scene ->
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Поиск по #ID, названию или тексту…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Очистить поиск")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("scenes_search_input")
+            )
+            if (canDragReorder) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Потяните за значок ⋮⋮ справа, чтобы изменить порядок сцен (ID сохраняются).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        itemsIndexed(filteredScenes, key = { _, sc -> sc.id }) { idx, scene ->
             val bgKey = story.backgrounds.firstOrNull { it.id == scene.backgroundId }?.assetKey
                 ?: story.coverKey
             val speaker = story.characters.firstOrNull { it.id == scene.speakerId }
             val isStart = story.startSceneId == scene.id
             val isEnding = scene.choices.isEmpty() && scene.nextSceneId.isBlank()
+            val isDragged = draggedIndex == idx
 
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
+                shadowElevation = if (isDragged) 8.dp else 0.dp,
                 border = BorderStroke(
-                    width = if (isStart) 1.5.dp else 1.dp,
-                    color = if (isStart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    width = if (isDragged || isStart) 1.8.dp else 1.dp,
+                    color = when {
+                        isDragged -> MaterialTheme.colorScheme.tertiary
+                        isStart -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .zIndex(if (isDragged) 2f else 0f)
+                    .graphicsLayer {
+                        if (isDragged) translationY = dragAccumulatedY
+                    }
+                    .onSizeChanged { if (it.height > 0) rowHeightPx = it.height.toFloat() }
                     .clickable { onEditScene(scene.id) }
                     .testTag("scene_item_${scene.id}")
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StoryImage(
@@ -328,7 +407,7 @@ private fun ScenesTab(
                         contentDescription = scene.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(width = 74.dp, height = 74.dp)
+                            .size(width = 68.dp, height = 76.dp)
                             .clip(RoundedCornerShape(12.dp))
                     )
                     Spacer(Modifier.width(12.dp))
@@ -337,28 +416,28 @@ private fun ScenesTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "#${idx + 1}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "#${scene.sceneNumber}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                             Text(
                                 text = scene.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = { onSetStartScene(scene.id) }) {
-                                Icon(
-                                    Icons.Rounded.Flag,
-                                    contentDescription = "Сделать стартовой",
-                                    tint = if (isStart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                )
-                            }
                         }
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = "${speaker?.name ?: "Автор"}: ${scene.text}",
                             style = MaterialTheme.typography.bodySmall,
@@ -367,9 +446,9 @@ private fun ScenesTab(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(Modifier.height(6.dp))
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (scene.choices.isNotEmpty()) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -400,12 +479,73 @@ private fun ScenesTab(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (scene.showStats) {
+                                Text(
+                                    text = "Показатели",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             if (scene.musicId.isNotBlank()) {
+                                Text(
+                                    text = if (scene.musicPlayMode == MusicPlayMode.ONCE) "♪ разово" else "♪ цикл",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(onClick = { onSetStartScene(scene.id) }) {
+                            Icon(
+                                Icons.Rounded.Flag,
+                                contentDescription = "Сделать стартовой",
+                                tint = if (isStart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            )
+                        }
+                        if (canDragReorder) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .pointerInput(scene.id, story.scenes.size) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                draggedIndex = idx
+                                                dragAccumulatedY = 0f
+                                            },
+                                            onDragEnd = {
+                                                draggedIndex = -1
+                                                dragAccumulatedY = 0f
+                                            },
+                                            onDragCancel = {
+                                                draggedIndex = -1
+                                                dragAccumulatedY = 0f
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragAccumulatedY += dragAmount
+                                                val step = (rowHeightPx * 0.72f).coerceAtLeast(80f)
+                                                if (dragAccumulatedY > step && draggedIndex in 0 until story.scenes.lastIndex) {
+                                                    val next = draggedIndex + 1
+                                                    onReorderScenes(draggedIndex, next)
+                                                    draggedIndex = next
+                                                    dragAccumulatedY -= step
+                                                } else if (dragAccumulatedY < -step && draggedIndex > 0) {
+                                                    val prev = draggedIndex - 1
+                                                    onReorderScenes(draggedIndex, prev)
+                                                    draggedIndex = prev
+                                                    dragAccumulatedY += step
+                                                }
+                                            }
+                                        )
+                                    }
+                                    .testTag("scene_drag_${scene.id}")
+                            ) {
                                 Icon(
-                                    Icons.Rounded.MusicNote,
-                                    contentDescription = "Есть музыка",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
+                                    Icons.Rounded.DragHandle,
+                                    contentDescription = "Перетащить для изменения порядка",
+                                    tint = if (isDragged) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -422,6 +562,7 @@ private fun CharactersTab(
     mediaStore: MediaStoreManager,
     onUpsertCharacter: (CharacterDef) -> Unit,
     onDeleteCharacter: (String) -> Unit,
+    onOpenGallery: (String) -> Unit,
     onPickPortrait: (String) -> Unit
 ) {
     var editingChar by remember { mutableStateOf<CharacterDef?>(null) }
@@ -430,6 +571,21 @@ private fun CharactersTab(
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Совет по образам героев: используйте вытянутый вертикальный PNG с прозрачностью (2:3 или 3:4). Нажмите на героя, чтобы открыть галерею образов, обрезку и плавное затухание низа.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
         item {
             Button(
                 onClick = {
@@ -453,11 +609,15 @@ private fun CharactersTab(
 
         itemsIndexed(story.characters, key = { _, c -> c.id }) { _, ch ->
             val accent = parseHexColor(ch.accentColorHex)
+            val galleryCount = ch.effectiveGallery().size
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenGallery(ch.id) }
+                    .testTag("character_card_${ch.id}")
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -470,24 +630,44 @@ private fun CharactersTab(
                         contentDescription = ch.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onPickPortrait(ch.id) }
+                            .size(width = 58.dp, height = 74.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(ch.name, style = MaterialTheme.typography.titleMedium, color = accent)
                         Text(
-                            text = if (ch.portraitKey.startsWith("local:")) "Своё изображение" else "Встроенный портрет",
+                            text = ch.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Галерея образов: $galleryCount",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Нажмите для настройки и поиска",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = { onOpenGallery(ch.id) },
+                        modifier = Modifier.testTag("open_gallery_${ch.id}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Collections,
+                            contentDescription = "Открыть галерею героя",
+                            tint = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(onClick = { onPickPortrait(ch.id) }) {
                         Icon(
                             Icons.Rounded.AddPhotoAlternate,
-                            contentDescription = "Загрузить фото героя",
-                            tint = MaterialTheme.colorScheme.primary
+                            contentDescription = "Добавить фото в галерею",
+                            tint = MaterialTheme.colorScheme.tertiary
                         )
                     }
                     IconButton(onClick = { onDeleteCharacter(ch.id) }) {
@@ -544,7 +724,7 @@ private fun CharactersTab(
                             }
                         }
                     }
-                    Text("Стартовый портрет (потом можно загрузить свой):", style = MaterialTheme.typography.labelSmall)
+                    Text("Стартовый образ (потом можно добавить другие в галерею):", style = MaterialTheme.typography.labelSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = portrait == "builtin:char_alisa",
@@ -562,8 +742,20 @@ private fun CharactersTab(
             confirmButton = {
                 Button(
                     onClick = {
+                        val trimmed = name.trim()
+                        val initImg = CharacterImageItem(
+                            id = "img_${System.currentTimeMillis() % 1000000}",
+                            name = "Основной",
+                            imageKey = portrait,
+                            fadeBottom = true
+                        )
                         onUpsertCharacter(
-                            draft.copy(name = name.trim(), accentColorHex = colorHex, portraitKey = portrait)
+                            draft.copy(
+                                name = trimmed,
+                                accentColorHex = colorHex,
+                                portraitKey = portrait,
+                                images = listOf(initImg)
+                            )
                         )
                         editingChar = null
                     },
@@ -604,7 +796,7 @@ private fun MediaTab(
                 ) {
                     Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Свой фон", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Свой фон", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onAddAudio,
@@ -615,8 +807,23 @@ private fun MediaTab(
                 ) {
                     Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Музыка", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Музыка", maxLines = 1)
                 }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Рекомендуемый формат фонов для телефона: вертикальный 9:16 (например 1080×1920), для обложки проекта — квадрат 1:1 (1024×1024).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp)
+                )
             }
         }
 
@@ -629,6 +836,14 @@ private fun MediaTab(
         }
 
         itemsIndexed(story.backgrounds, key = { _, bg -> bg.id }) { _, bg ->
+            val dims = remember(bg.assetKey) {
+                mediaStore.getImageDimensions(bg.assetKey, AssetKind.BACKGROUND)
+            }
+            val (sizeLabel, sizeTip) = remember(dims) {
+                if (dims != null) formatAspectRatioInfo(dims.first, dims.second)
+                else "Встроенный фон" to "Рекомендуется вертикальный 9:16 для мобильных сцен"
+            }
+
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -636,7 +851,7 @@ private fun MediaTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StoryImage(
@@ -646,16 +861,28 @@ private fun MediaTab(
                         contentDescription = bg.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(width = 96.dp, height = 56.dp)
+                            .size(width = 76.dp, height = 88.dp)
                             .clip(RoundedCornerShape(10.dp))
                     )
                     Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(bg.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (bg.assetKey.startsWith("local:")) "Загружен с устройства" else "Встроенный арт",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = bg.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = sizeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Text(
+                            text = sizeTip,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
                         )
                     }
                     IconButton(onClick = { onDeleteAsset(bg) }) {
@@ -683,7 +910,7 @@ private fun MediaTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -697,7 +924,13 @@ private fun MediaTab(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(tr.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = tr.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = if (tr.assetKey.startsWith("local:")) "Аудиофайл пользователя" else "Встроенный эмбиент",
                             style = MaterialTheme.typography.bodySmall,
@@ -736,20 +969,24 @@ private fun MediaTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HudAndStatsTab(
     story: StoryProject,
     onUpdateHudConfig: (HudConfig) -> Unit,
+    onUpdateZeroScenes: (ZeroScenesConfig) -> Unit,
     onUpsertStat: (StatDef) -> Unit,
     onDeleteStat: (String) -> Unit
 ) {
     val cfg = story.hudConfig
-    var showAddStatDialog by remember { mutableStateOf(false) }
+    val zero = story.zeroScenes
+    var editingStat by remember { mutableStateOf<StatDef?>(null) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 1. Player Interface Card
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -763,16 +1000,15 @@ private fun HudAndStatsTab(
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    HudSwitchRow("Показывать шкалу здоровья", cfg.showHealthBar) {
-                        onUpdateHudConfig(cfg.copy(showHealthBar = it))
-                    }
-                    HudSwitchRow("Показывать другие показатели", cfg.showStatsBar) {
-                        onUpdateHudConfig(cfg.copy(showStatsBar = it))
-                    }
+                    Text(
+                        text = "Видимость показателей теперь настраивается индивидуально внутри каждой сцены (чекбокс «Показывать показатели в этой сцене»).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     HudSwitchRow("Показывать имя персонажа", cfg.showCharacterNames) {
                         onUpdateHudConfig(cfg.copy(showCharacterNames = it))
                     }
-                    HudSwitchRow("Показывать номер сцены", cfg.showSceneCounter) {
+                    HudSwitchRow("Показывать номер сцены (#ID)", cfg.showSceneCounter) {
                         onUpdateHudConfig(cfg.copy(showSceneCounter = it))
                     }
                     Column {
@@ -801,48 +1037,169 @@ private fun HudAndStatsTab(
             }
         }
 
+        // 2. Zero Scenes (Menu & Info Sub-scenes)
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Показатели и здоровье (${story.stats.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                OutlinedButton(
-                    onClick = { showAddStatDialog = true },
-                    modifier = Modifier.testTag("add_stat_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Показатель")
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Нулевые сцены (меню игры)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    HudSwitchRow("Включить стартовое меню", zero.menuEnabled) {
+                        onUpdateZeroScenes(zero.copy(menuEnabled = it))
+                    }
+                    if (!zero.menuEnabled) {
+                        Text(
+                            text = "Меню выключено: при запуске сразу откроется первая игровая сцена.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        HudSwitchRow("Пункт «Новая игра» (старт с 1-й сцены)", zero.newGameEnabled) {
+                            onUpdateZeroScenes(zero.copy(newGameEnabled = it))
+                        }
+                        HudSwitchRow("Пункт «Продолжить» (окно сохранений)", zero.continueEnabled) {
+                            onUpdateZeroScenes(zero.copy(continueEnabled = it))
+                        }
+                        HudSwitchRow("Подсцена «Помощь» (текст на весь экран)", zero.helpEnabled) {
+                            onUpdateZeroScenes(zero.copy(helpEnabled = it))
+                        }
+                        if (zero.helpEnabled) {
+                            OutlinedTextField(
+                                value = zero.helpTitle,
+                                onValueChange = { onUpdateZeroScenes(zero.copy(helpTitle = it.take(60))) },
+                                label = { Text("Заголовок «Помощь»") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = zero.helpText,
+                                onValueChange = { onUpdateZeroScenes(zero.copy(helpText = it.take(3000))) },
+                                label = { Text("Текст помощи") },
+                                minLines = 3,
+                                maxLines = 7,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        HudSwitchRow("Подсцена «Авторы» (текст на весь экран)", zero.authorsEnabled) {
+                            onUpdateZeroScenes(zero.copy(authorsEnabled = it))
+                        }
+                        if (zero.authorsEnabled) {
+                            OutlinedTextField(
+                                value = zero.authorsTitle,
+                                onValueChange = { onUpdateZeroScenes(zero.copy(authorsTitle = it.take(60))) },
+                                label = { Text("Заголовок «Авторы»") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = zero.authorsText,
+                                onValueChange = { onUpdateZeroScenes(zero.copy(authorsText = it.take(3000))) },
+                                label = { Text("Текст об авторах") },
+                                minLines = 3,
+                                maxLines = 7,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
             }
         }
 
+        // 3. Stats Header (Adaptive — never wraps word "Показатель"!)
+        item {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Показатели (${story.stats.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                OutlinedButton(
+                    onClick = {
+                        editingStat = StatDef(
+                            id = "stat_${System.currentTimeMillis() % 1000000}",
+                            name = "",
+                            varName = "",
+                            statType = StatType.NUMBER,
+                            initialValue = 50,
+                            initialTextValue = "",
+                            minValue = 0,
+                            maxValue = 100,
+                            colorHex = ACCENT_SWATCHES[story.stats.size % ACCENT_SWATCHES.size],
+                            displayAsBar = true
+                        )
+                    },
+                    modifier = Modifier.testTag("add_stat_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Добавить", maxLines = 1, softWrap = false)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Переменные формата \$имя автоматически подставляются в текст диалогов и кнопок выбора.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         itemsIndexed(story.stats, key = { _, st -> st.id }) { _, st ->
             val color = parseHexColor(st.colorHex)
+            val varLabel = "\$${st.effectiveVarName()}"
+            val desc = when (st.statType) {
+                StatType.TEXT -> "Текст • Старт: «${st.initialTextValue.ifBlank { "—" }}»"
+                StatType.NUMBER -> "Число • Старт: ${st.initialValue} • ${st.minValue}..${st.maxValue} • ${if (st.displayAsBar) "Шкала" else "Значок"}"
+            }
+
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, color.copy(alpha = 0.4f)),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { editingStat = st }
+                    .testTag("stat_item_${st.id}")
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(st.name, style = MaterialTheme.typography.titleSmall, color = color)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(st.name, style = MaterialTheme.typography.titleSmall, color = color)
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = varLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = "Старт: ${st.initialValue} • Диапазон: ${st.minValue}..${st.maxValue} • ${if (st.displayAsBar) "Шкала" else "Значок"}",
+                            text = desc,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    IconButton(onClick = { editingStat = st }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Редактировать показатель", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = { onDeleteStat(st.id) }) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить показатель", tint = MaterialTheme.colorScheme.error)
@@ -852,71 +1209,165 @@ private fun HudAndStatsTab(
         }
     }
 
-    if (showAddStatDialog) {
-        var name by remember { mutableStateOf("") }
-        var initial by remember { mutableStateOf("50") }
-        var maxVal by remember { mutableStateOf("100") }
-        var asBar by remember { mutableStateOf(true) }
-        var hex by remember { mutableStateOf(ACCENT_SWATCHES[story.stats.size % ACCENT_SWATCHES.size]) }
+    editingStat?.let { draft ->
+        StatEditDialog(
+            draft = draft,
+            isNew = story.stats.none { it.id == draft.id },
+            onDismiss = { editingStat = null },
+            onSave = { updated ->
+                onUpsertStat(updated)
+                editingStat = null
+            }
+        )
+    }
+}
 
-        AlertDialog(
-            onDismissRequest = { showAddStatDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            title = { Text("Новый показатель", style = MaterialTheme.typography.headlineSmall) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it.take(32) },
-                        label = { Text("Название (например: Репутация)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatEditDialog(
+    draft: StatDef,
+    isNew: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (StatDef) -> Unit
+) {
+    var name by remember(draft.id) { mutableStateOf(draft.name) }
+    var varName by remember(draft.id) { mutableStateOf(draft.varName.ifBlank { "" }) }
+    var statType by remember(draft.id) { mutableStateOf(draft.statType) }
+    var initialNum by remember(draft.id) { mutableStateOf(draft.initialValue.toString()) }
+    var minNum by remember(draft.id) { mutableStateOf(draft.minValue.toString()) }
+    var maxNum by remember(draft.id) { mutableStateOf(draft.maxValue.toString()) }
+    var initialText by remember(draft.id) { mutableStateOf(draft.initialTextValue) }
+    var asBar by remember(draft.id) { mutableStateOf(draft.displayAsBar) }
+    var colorHex by remember(draft.id) { mutableStateOf(draft.colorHex) }
+
+    val sanitizedVar = varName.trim().removePrefix("$").replace(Regex("[^a-zA-Z0-9_а-яА-ЯёЁ]"), "")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+            Text(
+                text = if (isNew) "Новый показатель" else "Редактировать показатель",
+                style = MaterialTheme.typography.headlineSmall
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(32) },
+                    label = { Text("Название (например: Статус)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = varName,
+                    onValueChange = { varName = it.take(28) },
+                    label = { Text("Переменная (без \$, напр. hp)") },
+                    supportingText = {
+                        val preview = sanitizedVar.ifBlank { name.lowercase().replace(Regex("[^a-z0-9_а-яё]"), "_") }
+                        Text("В тексте используйте: \$$preview")
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Тип показателя:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatType.entries.forEach { t ->
+                        FilterChip(
+                            selected = statType == t,
+                            onClick = { statType = t },
+                            label = { Text(t.labelRu) }
+                        )
+                    }
+                }
+                if (statType == StatType.NUMBER) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = initial,
-                            onValueChange = { initial = it.filter { c -> c.isDigit() }.take(4) },
+                            value = initialNum,
+                            onValueChange = { initialNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
                             label = { Text("Старт") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
-                            value = maxVal,
-                            onValueChange = { maxVal = it.filter { c -> c.isDigit() }.take(4) },
+                            value = minNum,
+                            onValueChange = { minNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
+                            label = { Text("Мин.") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = maxNum,
+                            onValueChange = { maxNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
                             label = { Text("Макс.") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                     }
                     HudSwitchRow("Показывать как шкалу прогресса", asBar) { asBar = it }
+                } else {
+                    OutlinedTextField(
+                        value = initialText,
+                        onValueChange = { initialText = it.take(80) },
+                        label = { Text("Начальное текстовое значение") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val maxInt = (maxVal.toIntOrNull() ?: 100).coerceAtLeast(1)
-                        val initInt = (initial.toIntOrNull() ?: 0).coerceIn(0, maxInt)
-                        onUpsertStat(
-                            StatDef(
-                                id = "stat_${System.currentTimeMillis() % 1000000}",
-                                name = name.trim(),
-                                initialValue = initInt,
-                                minValue = 0,
-                                maxValue = maxInt,
-                                colorHex = hex,
-                                displayAsBar = asBar
-                            )
-                        )
-                        showAddStatDialog = false
-                    },
-                    enabled = name.isNotBlank()
-                ) { Text("Добавить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddStatDialog = false }) { Text("Отмена") }
+                Text("Цвет:", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ACCENT_SWATCHES.forEach { hex ->
+                        val selected = colorHex == hex
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(parseHexColor(hex))
+                                .clickable { colorHex = hex }
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.background)
+                                )
+                            }
+                        }
+                    }
+                }
             }
-        )
-    }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val minInt = minNum.toIntOrNull() ?: 0
+                    val maxInt = (maxNum.toIntOrNull() ?: 100).coerceAtLeast(minInt + 1)
+                    val initInt = (initialNum.toIntOrNull() ?: minInt).coerceIn(minInt, maxInt)
+                    onSave(
+                        draft.copy(
+                            name = name.trim(),
+                            varName = sanitizedVar,
+                            statType = statType,
+                            initialValue = initInt,
+                            minValue = minInt,
+                            maxValue = maxInt,
+                            initialTextValue = initialText.trim(),
+                            displayAsBar = asBar && statType == StatType.NUMBER,
+                            colorHex = colorHex
+                        )
+                    )
+                },
+                enabled = name.isNotBlank()
+            ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
 }
 
 @Composable

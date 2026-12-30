@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -42,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.example.data.matchesSceneQuery
 import com.example.model.SceneNode
 import com.example.model.StoryProject
 import kotlin.math.atan2
@@ -74,8 +78,8 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val NODE_WIDTH_DP = 176f
-private const val NODE_HEIGHT_DP = 92f
+private const val NODE_WIDTH_DP = 224f
+private const val NODE_HEIGHT_DP = 148f
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -94,10 +98,27 @@ fun MindmapScreen(
 
     // Locked by default so user can freely pan/zoom without accidentally dragging or opening scenes!
     var isLocked by remember { mutableStateOf(true) }
-    var panOffset by remember { mutableStateOf(Offset(40f, 120f)) }
-    var zoom by remember { mutableFloatStateOf(0.88f) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var panOffset by remember { mutableStateOf(Offset(40f, 160f)) }
+    var zoom by remember { mutableFloatStateOf(0.84f) }
 
     val positions = remember(story.id) { mutableStateMapOf<String, Offset>() }
+
+    val matchedIds = remember(story.scenes, searchQuery) {
+        if (searchQuery.isBlank()) emptySet()
+        else story.scenes.filter { matchesSceneQuery(it, searchQuery) }.map { it.id }.toSet()
+    }
+
+    fun focusOnScene(sceneId: String) {
+        val pos = positions[sceneId] ?: return
+        val targetZoom = zoom.coerceAtLeast(0.85f)
+        zoom = targetZoom
+        panOffset = Offset(
+            x = 120f - pos.x * targetZoom,
+            y = 320f - pos.y * targetZoom
+        )
+    }
 
     fun autoLayout() {
         positions.clear()
@@ -186,19 +207,22 @@ fun MindmapScreen(
             }
 
             // Scene Nodes
-            story.scenes.forEachIndexed { idx, scene ->
+            story.scenes.forEach { scene ->
                 val nodePos = positions[scene.id] ?: Offset.Zero
                 val isStart = story.startSceneId == scene.id
                 val isEnding = scene.choices.isEmpty() && scene.nextSceneId.isBlank()
                 val speaker = story.characters.firstOrNull { it.id == scene.speakerId }
+                val isMatched = searchQuery.isNotBlank() && scene.id in matchedIds
+                val isDimmed = searchQuery.isNotBlank() && !isMatched
 
                 MindmapSceneNode(
-                    index = idx + 1,
                     scene = scene,
                     speakerName = speaker?.name,
                     isStart = isStart,
                     isEnding = isEnding,
                     isLocked = isLocked,
+                    isHighlighted = isMatched,
+                    isDimmed = isDimmed,
                     onClick = { if (!isLocked) onOpenSceneEditor(scene.id) },
                     onPreviewClick = { if (!isLocked) onPreviewFromScene(scene.id) },
                     modifier = Modifier
@@ -222,9 +246,9 @@ fun MindmapScreen(
             }
         }
 
-        // Top Bar (Adaptive)
+        // Top Bar (Adaptive, full readable subtitle + search by #ID)
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier
@@ -233,54 +257,131 @@ fun MindmapScreen(
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("mindmap_back_button")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("mindmap_back_button")) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Карта ветвлений",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isLocked) {
+                                    "Заблокировано • двигайте поле пальцами"
+                                } else {
+                                    "Открыто • перетаскивайте или нажмите на сцену"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                maxLines = 2
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Карта ветвлений",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isLocked) "Заблокировано • двигайте поле пальцами" else "Открыто • перетаскивайте или нажмите сцену",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                searchOpen = !searchOpen
+                                if (!searchOpen) searchQuery = ""
+                            },
+                            modifier = Modifier.testTag("mindmap_search_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (searchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = "Поиск сцены по номеру или названию"
+                            )
+                        }
+                        FilledTonalIconButton(
+                            onClick = { isLocked = !isLocked },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = if (isLocked) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("mindmap_lock_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = if (isLocked) "Разблокировать редактирование карты" else "Заблокировать карту"
+                            )
+                        }
                     }
                 }
-                // Prominent Lock / Unlock Toggle
-                FilledTonalIconButton(
-                    onClick = { isLocked = !isLocked },
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = if (isLocked) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.testTag("mindmap_lock_toggle")
-                ) {
-                    Icon(
-                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                        contentDescription = if (isLocked) "Разблокировать редактирование карты" else "Заблокировать карту"
+                if (searchOpen) {
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Номер #ID или название сцены…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Очистить", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("mindmap_search_input")
                     )
+                    if (searchQuery.isNotBlank()) {
+                        val firstMatches = story.scenes.filter { it.id in matchedIds }.take(4)
+                        if (firstMatches.isEmpty()) {
+                            Text(
+                                text = "Сцены не найдены",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        } else {
+                            FlowRow(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                firstMatches.forEach { matched ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .clickable { focusOnScene(matched.id) }
+                                            .padding(0.dp)
+                                    ) {
+                                        Text(
+                                            text = "#${matched.sceneNumber} ${matched.title}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Bottom Controls Bar (Adaptive FlowRow!)
+        // Bottom Controls Bar (Single compact horizontal row — no awkward wrapped "+")
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(22.dp),
             modifier = Modifier
@@ -288,14 +389,15 @@ fun MindmapScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp)
         ) {
-            FlowRow(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
                     onClick = { isLocked = !isLocked },
                     shape = RoundedCornerShape(14.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                         contentColor = if (isLocked) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onPrimary
@@ -309,16 +411,15 @@ fun MindmapScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isLocked) "Замок закрыт" else "Замок открыт",
+                        text = if (isLocked) "Заблокировано" else "Открыто",
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 FilledTonalIconButton(
                     onClick = {
                         panOffset = Offset(40f, 180f)
-                        zoom = 0.85f
+                        zoom = 0.84f
                     }
                 ) {
                     Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Сбросить камеру")
@@ -327,7 +428,7 @@ fun MindmapScreen(
                     onClick = {
                         autoLayout()
                         panOffset = Offset(40f, 180f)
-                        zoom = 0.85f
+                        zoom = 0.84f
                     }
                 ) {
                     Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Авто-расстановка")
@@ -345,17 +446,19 @@ fun MindmapScreen(
 
 @Composable
 private fun MindmapSceneNode(
-    index: Int,
     scene: SceneNode,
     speakerName: String?,
     isStart: Boolean,
     isEnding: Boolean,
     isLocked: Boolean,
+    isHighlighted: Boolean,
+    isDimmed: Boolean,
     onClick: () -> Unit,
     onPreviewClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val borderColor = when {
+        isHighlighted -> MaterialTheme.colorScheme.primary
         isStart -> MaterialTheme.colorScheme.primary
         isEnding -> MaterialTheme.colorScheme.secondary
         scene.choices.isNotEmpty() -> MaterialTheme.colorScheme.tertiary
@@ -364,9 +467,9 @@ private fun MindmapSceneNode(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        border = BorderStroke(if (isStart || !isLocked) 1.8.dp else 1.2.dp, borderColor),
-        shadowElevation = if (isLocked) 2.dp else 6.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDimmed) 0.42f else 0.97f),
+        border = BorderStroke(if (isHighlighted || isStart || !isLocked) 2.2.dp else 1.3.dp, borderColor),
+        shadowElevation = if (isHighlighted) 10.dp else if (isLocked) 2.dp else 6.dp,
         modifier = modifier
             .then(if (!isLocked) Modifier.clickable(onClick = onClick) else Modifier)
             .testTag("mindmap_node_${scene.id}")
@@ -374,8 +477,8 @@ private fun MindmapSceneNode(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -384,26 +487,26 @@ private fun MindmapSceneNode(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "#$index",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "#${scene.sceneNumber}",
+                        style = MaterialTheme.typography.labelMedium,
                         color = borderColor,
                         fontWeight = FontWeight.Bold
                     )
                     if (isStart) {
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(5.dp))
                         Icon(
                             Icons.Rounded.Flag,
                             contentDescription = "Старт",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     } else if (scene.choices.isNotEmpty()) {
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(5.dp))
                         Icon(
                             Icons.AutoMirrored.Rounded.CallSplit,
                             contentDescription = "Ветвление",
                             tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
@@ -414,7 +517,7 @@ private fun MindmapSceneNode(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(30.dp)
                                 .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
@@ -422,7 +525,7 @@ private fun MindmapSceneNode(
                                 Icons.Rounded.PlayArrow,
                                 contentDescription = "Запуск",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -432,8 +535,9 @@ private fun MindmapSceneNode(
                 text = scene.title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
             Text(
                 text = when {
@@ -443,7 +547,7 @@ private fun MindmapSceneNode(
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }

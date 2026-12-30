@@ -12,17 +12,23 @@ import com.example.data.MediaStoreManager
 import com.example.data.ProjectExporter
 import com.example.data.ProjectImporter
 import com.example.data.StarterStory
+import com.example.data.ensureUniqueSceneNumbers
+import com.example.data.nextUniqueSceneNumber
 import com.example.ui.screens.ImportUiState
 import com.example.model.AssetKind
 import com.example.model.CharacterDef
+import com.example.model.CharacterFitMode
+import com.example.model.CharacterImageItem
 import com.example.model.CloudSaveSlot
 import com.example.model.DialogueChoice
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
 import com.example.model.SceneNode
 import com.example.model.StatDef
+import com.example.model.StatType
 import com.example.model.StoryProject
 import com.example.model.UiState
+import com.example.model.ZeroScenesConfig
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -51,11 +57,20 @@ enum class EditorSection(val labelRu: String) {
     HUD("Интерфейс")
 }
 
+enum class ZeroScreenMode {
+    NONE,
+    MENU,
+    HELP,
+    AUTHORS
+}
+
 data class PlaybackState(
     val active: Boolean = false,
     val storyId: String = "",
     val currentSceneId: String = "",
+    val zeroScreen: ZeroScreenMode = ZeroScreenMode.NONE,
     val statValues: Map<String, Int> = emptyMap(),
+    val statTextValues: Map<String, String> = emptyMap(),
     val visitedSceneIds: List<String> = emptyList(),
     val isMuted: Boolean = false,
     val lastDeltaBanner: String? = null
@@ -142,6 +157,12 @@ class KvestomaniaViewModel(
 
     private val _mindmapOpen = MutableStateFlow(false)
     val mindmapOpen: StateFlow<Boolean> = _mindmapOpen.asStateFlow()
+
+    private val _galleryCharacterId = MutableStateFlow<String?>(null)
+    val galleryCharacterId: StateFlow<String?> = _galleryCharacterId.asStateFlow()
+
+    private val _returnToMenuSaves = MutableStateFlow(false)
+    val returnToMenuSaves: StateFlow<Boolean> = _returnToMenuSaves.asStateFlow()
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
@@ -233,36 +254,76 @@ class KvestomaniaViewModel(
         }
     }
 
+    fun updateProjectMeta(storyId: String, title: String, author: String, synopsis: String, coverKey: String? = null) {
+        val story = currentStories().firstOrNull { it.id == storyId } ?: return
+        val updated = story.copy(
+            title = title.trim().ifBlank { story.title }.take(120),
+            author = author.trim().take(80),
+            synopsis = synopsis.trim().take(600),
+            coverKey = coverKey ?: story.coverKey
+        )
+        saveStory(updated, toast = "Проект обновлён")
+    }
+
+    fun uploadProjectCover(storyId: String, uri: Uri) {
+        val story = currentStories().firstOrNull { it.id == storyId } ?: return
+        viewModelScope.launch {
+            runCatching {
+                mediaStore.importMediaFromUri(uri, AssetKind.BACKGROUND)
+            }.onSuccess { (_, assetKey) ->
+                saveStory(story.copy(coverKey = assetKey), toast = "Обложка проекта обновлена")
+            }.onFailure { err ->
+                _messages.tryEmit("Ошибка загрузки обложки: ${err.localizedMessage}")
+            }
+        }
+    }
+
     fun addSceneToActiveStory() {
         val story = activeStory() ?: return
-        val nextNum = story.scenes.size + 1
+        val nextNum = nextUniqueSceneNumber(story.scenes)
         val newId = "scene_${System.currentTimeMillis() % 1000000}_$nextNum"
         val defaultBg = story.backgrounds.firstOrNull()?.id.orEmpty()
         val newScene = SceneNode(
             id = newId,
+            sceneNumber = nextNum,
             title = "Сцена $nextNum",
             speakerId = "",
             text = "Введите текст автора или реплику персонажа…",
             backgroundId = defaultBg,
+            showStats = true,
             nextSceneId = ""
         )
         val updated = story.copy(
             startSceneId = story.startSceneId.ifBlank { newId },
-            scenes = story.scenes + newScene
+            scenes = ensureUniqueSceneNumbers(story.scenes + newScene)
         )
         saveStory(updated)
         _editingSceneId.value = newId
     }
 
+    fun reorderScenes(fromIndex: Int, toIndex: Int) {
+        val story = activeStory() ?: return
+        if (fromIndex == toIndex || fromIndex !in story.scenes.indices || toIndex !in story.scenes.indices) return
+        val mutable = story.scenes.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        saveStory(story.copy(scenes = ensureUniqueSceneNumbers(mutable)))
+    }
+
     fun upsertScene(scene: SceneNode) {
         val story = activeStory() ?: return
+        val duplicateNum = story.scenes.any { it.id != scene.id && it.sceneNumber == scene.sceneNumber && scene.sceneNumber > 0 }
+        if (duplicateNum) {
+            _messages.tryEmit("Номер сцены #${scene.sceneNumber} уже занят. Выберите другой.")
+            return
+        }
         val exists = story.scenes.any { it.id == scene.id }
-        val newScenes = if (exists) {
+        val rawScenes = if (exists) {
             story.scenes.map { if (it.id == scene.id) scene else it }
         } else {
             story.scenes + scene
         }
-        saveStory(story.copy(scenes = newScenes), toast = "Сцена сохранена")
+        saveStory(story.copy(scenes = ensureUniqueSceneNumbers(rawScenes)), toast = "Сцена сохранена")
     }
 
     fun deleteScene(sceneId: String) {
@@ -335,6 +396,15 @@ class KvestomaniaViewModel(
         saveStory(story.copy(hudConfig = config))
     }
 
+    fun updateZeroScenes(config: ZeroScenesConfig) {
+        val story = activeStory() ?: return
+        saveStory(story.copy(zeroScenes = config))
+    }
+
+    fun openCharacterGallery(charId: String?) {
+        _galleryCharacterId.value = charId
+    }
+
     fun importAsset(uri: Uri, kind: AssetKind, targetCharacterId: String? = null) {
         val story = activeStory() ?: return
         viewModelScope.launch {
@@ -344,9 +414,22 @@ class KvestomaniaViewModel(
                 when {
                     kind == AssetKind.CHARACTER && targetCharacterId != null -> {
                         val updatedChars = story.characters.map { ch ->
-                            if (ch.id == targetCharacterId) ch.copy(portraitKey = assetKey) else ch
+                            if (ch.id == targetCharacterId) {
+                                val newImg = CharacterImageItem(
+                                    id = "cimg_${System.currentTimeMillis() % 1000000}",
+                                    name = label.ifBlank { "Образ ${ch.effectiveGallery().size + 1}" },
+                                    imageKey = assetKey,
+                                    fitMode = CharacterFitMode.FULL,
+                                    fadeBottom = false
+                                )
+                                val nextGallery = ch.effectiveGallery() + newImg
+                                ch.copy(
+                                    portraitKey = ch.portraitKey.ifBlank { assetKey },
+                                    images = nextGallery
+                                )
+                            } else ch
                         }
-                        saveStory(story.copy(characters = updatedChars), toast = "Портрет обновлён")
+                        saveStory(story.copy(characters = updatedChars), toast = "Изображение «$label» добавлено в галерею")
                     }
                     kind == AssetKind.BACKGROUND -> {
                         val asset = MediaAsset(
@@ -413,30 +496,80 @@ class KvestomaniaViewModel(
     }
 
     // --- Interactive Playback Engine ---
-    fun startStory(story: StoryProject, fromSceneId: String? = null, initialStats: Map<String, Int>? = null, visited: List<String>? = null) {
+    fun startStory(
+        story: StoryProject,
+        fromSceneId: String? = null,
+        initialStats: Map<String, Int>? = null,
+        initialTextStats: Map<String, String>? = null,
+        visited: List<String>? = null,
+        bypassZeroMenu: Boolean = false
+    ) {
+        val hasMenuButtons = story.zeroScenes.newGameEnabled ||
+            story.zeroScenes.continueEnabled ||
+            story.zeroScenes.helpEnabled ||
+            story.zeroScenes.authorsEnabled
+
+        // Show optional zero-scene menu when launching from start and menu is enabled
+        if (!bypassZeroMenu && fromSceneId == null && initialStats == null && story.zeroScenes.menuEnabled && hasMenuButtons) {
+            _selectedStoryId.value = story.id
+            _playback.value = PlaybackState(
+                active = true,
+                storyId = story.id,
+                currentSceneId = story.startSceneId.ifBlank { story.scenes.firstOrNull()?.id.orEmpty() },
+                zeroScreen = ZeroScreenMode.MENU,
+                statValues = story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue },
+                statTextValues = story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue },
+                visitedSceneIds = emptyList(),
+                isMuted = _playback.value.isMuted,
+                lastDeltaBanner = null
+            )
+            soundEngine.stop()
+            return
+        }
+
         val startId = fromSceneId?.takeIf { id -> story.scenes.any { it.id == id } }
             ?: story.startSceneId.takeIf { id -> story.scenes.any { it.id == id } }
             ?: story.scenes.firstOrNull()?.id
             ?: return
 
-        val stats = initialStats ?: story.stats.associate { it.id to it.initialValue }
+        val numStats = initialStats ?: story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue }
+        val txtStats = initialTextStats ?: story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue }
         val scene = story.scenes.firstOrNull { it.id == startId }
-        val appliedStats = if (initialStats == null && scene != null) {
-            applyEffects(story, stats, scene.entryStatEffects).first
-        } else stats
+        val applied = if (initialStats == null && scene != null) {
+            applySceneValues(story, numStats, txtStats, scene.entryStatEffects, scene.entryStatValues)
+        } else Triple(numStats, txtStats, null)
 
         _selectedStoryId.value = story.id
+        _returnToMenuSaves.value = false
         _playback.value = PlaybackState(
             active = true,
             storyId = story.id,
             currentSceneId = startId,
-            statValues = appliedStats,
+            zeroScreen = ZeroScreenMode.NONE,
+            statValues = applied.first,
+            statTextValues = applied.second,
             visitedSceneIds = visited ?: listOf(startId),
             isMuted = _playback.value.isMuted,
             lastDeltaBanner = null
         )
         syncMusicForScene(story, scene)
         persistAutoSave(story, _playback.value)
+    }
+
+    fun setZeroScreenMode(mode: ZeroScreenMode) {
+        _playback.update { it.copy(zeroScreen = mode) }
+    }
+
+    fun openSavesFromMenu() {
+        _returnToMenuSaves.value = true
+        _playback.update { it.copy(active = false) }
+        soundEngine.stop()
+        _selectedTab.value = MainTab.CLOUD
+    }
+
+    fun startNewGameFromMenu() {
+        val story = currentStories().firstOrNull { it.id == _playback.value.storyId } ?: return
+        startStory(story, bypassZeroMenu = true)
     }
 
     fun resumeFromSave(slot: CloudSaveSlot) {
@@ -447,8 +580,10 @@ class KvestomaniaViewModel(
         startStory(
             story = story,
             fromSceneId = slot.sceneId,
-            initialStats = slot.statValues.ifEmpty { story.stats.associate { it.id to it.initialValue } },
-            visited = slot.visitedSceneIds.ifEmpty { listOf(slot.sceneId) }
+            initialStats = slot.statValues.ifEmpty { story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue } },
+            initialTextStats = slot.statTextValues.ifEmpty { story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue } },
+            visited = slot.visitedSceneIds.ifEmpty { listOf(slot.sceneId) },
+            bypassZeroMenu = true
         )
         _messages.tryEmit("Загружено: ${slot.slotLabel}")
     }
@@ -458,29 +593,36 @@ class KvestomaniaViewModel(
         val story = currentStories().firstOrNull { it.id == state.storyId } ?: return
         val scene = story.scenes.firstOrNull { it.id == state.currentSceneId } ?: return
         if (scene.nextSceneId.isBlank()) return
-        goToScene(story, scene.nextSceneId, emptyMap())
+        goToScene(story, scene.nextSceneId, emptyMap(), emptyMap())
     }
 
     fun chooseOption(choice: DialogueChoice) {
         val state = _playback.value
         val story = currentStories().firstOrNull { it.id == state.storyId } ?: return
         if (choice.targetSceneId.isBlank()) return
-        goToScene(story, choice.targetSceneId, choice.statEffects)
+        goToScene(story, choice.targetSceneId, choice.statEffects, choice.statSetValues)
     }
 
-    private fun goToScene(story: StoryProject, targetId: String, choiceEffects: Map<String, Int>) {
+    private fun goToScene(
+        story: StoryProject,
+        targetId: String,
+        choiceEffects: Map<String, Int>,
+        choiceSetValues: Map<String, String>
+    ) {
         val nextScene = story.scenes.firstOrNull { it.id == targetId } ?: run {
             _messages.tryEmit("Целевая сцена не найдена")
             return
         }
         val state = _playback.value
-        val (afterChoice, choiceNote) = applyEffects(story, state.statValues, choiceEffects)
-        val (afterEntry, entryNote) = applyEffects(story, afterChoice, nextScene.entryStatEffects)
-        val note = listOfNotNull(choiceNote, entryNote).joinToString(" • ").ifBlank { null }
+        val afterChoice = applySceneValues(story, state.statValues, state.statTextValues, choiceEffects, choiceSetValues)
+        val afterEntry = applySceneValues(story, afterChoice.first, afterChoice.second, nextScene.entryStatEffects, nextScene.entryStatValues)
+        val note = listOfNotNull(afterChoice.third, afterEntry.third).joinToString(" • ").ifBlank { null }
 
         val updatedPlayback = state.copy(
             currentSceneId = nextScene.id,
-            statValues = afterEntry,
+            zeroScreen = ZeroScreenMode.NONE,
+            statValues = afterEntry.first,
+            statTextValues = afterEntry.second,
             visitedSceneIds = (state.visitedSceneIds + nextScene.id).takeLast(500),
             lastDeltaBanner = note
         )
@@ -489,27 +631,45 @@ class KvestomaniaViewModel(
         persistAutoSave(story, updatedPlayback)
     }
 
-    private fun applyEffects(
+    private fun applySceneValues(
         story: StoryProject,
-        current: Map<String, Int>,
-        effects: Map<String, Int>
-    ): Pair<Map<String, Int>, String?> {
-        if (effects.isEmpty()) return current to null
-        val mutable = current.toMutableMap()
+        currentNums: Map<String, Int>,
+        currentTexts: Map<String, String>,
+        deltas: Map<String, Int>,
+        manualSetValues: Map<String, String>
+    ): Triple<Map<String, Int>, Map<String, String>, String?> {
+        val nums = currentNums.toMutableMap()
+        val texts = currentTexts.toMutableMap()
         val notes = mutableListOf<String>()
-        effects.forEach { (statId, delta) ->
-            if (delta == 0) return@forEach
-            val def = story.stats.firstOrNull { it.id == statId }
-            val oldVal = mutable[statId] ?: def?.initialValue ?: 0
-            val min = def?.minValue ?: 0
-            val max = def?.maxValue ?: 999
-            val newVal = (oldVal + delta).coerceIn(min, max)
-            mutable[statId] = newVal
-            val label = def?.name ?: statId
+
+        // Legacy deltas (only applied when no manual value overrides that stat)
+        deltas.forEach { (statId, delta) ->
+            if (delta == 0 || manualSetValues.containsKey(statId)) return@forEach
+            val def = story.stats.firstOrNull { it.id == statId } ?: return@forEach
+            if (def.statType != StatType.NUMBER) return@forEach
+            val oldVal = nums[statId] ?: def.initialValue
+            val newVal = (oldVal + delta).coerceIn(def.minValue, def.maxValue)
+            nums[statId] = newVal
             val sign = if (delta > 0) "+$delta" else "$delta"
-            notes += "$label $sign"
+            notes += "${def.name} $sign"
         }
-        return mutable to notes.joinToString(", ").ifBlank { null }
+
+        // Manual absolute values (numeric or text)
+        manualSetValues.forEach { (statId, rawValue) ->
+            val def = story.stats.firstOrNull { it.id == statId } ?: return@forEach
+            if (def.statType == StatType.TEXT) {
+                val oldVal = texts[statId] ?: def.initialTextValue
+                texts[statId] = rawValue
+                if (oldVal != rawValue) notes += "${def.name}: $rawValue"
+            } else {
+                val parsed = rawValue.trim().toIntOrNull() ?: return@forEach
+                val oldVal = nums[statId] ?: def.initialValue
+                val bounded = parsed.coerceIn(def.minValue, def.maxValue.coerceAtLeast(parsed))
+                nums[statId] = bounded
+                if (oldVal != bounded) notes += "${def.name}: $bounded"
+            }
+        }
+        return Triple(nums, texts, notes.joinToString(", ").ifBlank { null })
     }
 
     fun toggleMute() {
@@ -519,7 +679,7 @@ class KvestomaniaViewModel(
     }
 
     fun closePlayer() {
-        _playback.update { it.copy(active = false) }
+        _playback.update { it.copy(active = false, zeroScreen = ZeroScreenMode.NONE) }
         soundEngine.stop()
     }
 
@@ -531,7 +691,11 @@ class KvestomaniaViewModel(
         val track = story.audioTracks.firstOrNull { it.id == scene.musicId }
         if (track != null) {
             soundEngine.setMuted(_playback.value.isMuted)
-            soundEngine.playTrack(track.assetKey)
+            soundEngine.playTrack(
+                assetKey = track.assetKey,
+                playMode = scene.musicPlayMode,
+                sceneTag = "${scene.id}_${_playback.value.visitedSceneIds.size}"
+            )
         } else {
             soundEngine.stop()
         }
@@ -550,6 +714,7 @@ class KvestomaniaViewModel(
             sceneTitle = scene.title,
             scenePreview = scene.text.take(140),
             statValues = state.statValues,
+            statTextValues = state.statTextValues,
             visitedSceneIds = state.visitedSceneIds,
             autoSave = true
         )
@@ -570,6 +735,7 @@ class KvestomaniaViewModel(
             sceneTitle = scene.title,
             scenePreview = scene.text.take(140),
             statValues = state.statValues,
+            statTextValues = state.statTextValues,
             visitedSceneIds = state.visitedSceneIds,
             autoSave = false
         )
