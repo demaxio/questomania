@@ -1,0 +1,459 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.model.AssetKind
+import com.example.model.BackgroundAnimation
+import com.example.model.CharacterAnimation
+import com.example.model.CharacterDef
+import com.example.model.CharacterPosition
+import com.example.model.CloudSaveSlot
+import com.example.model.DialogueChoice
+import com.example.model.HudConfig
+import com.example.model.MediaAsset
+import com.example.model.SceneNode
+import com.example.model.StageCharacter
+import com.example.model.StatDef
+import com.example.model.StoryProject
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class FirestoreNovelRepository(private val db: FirebaseFirestore) {
+
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private val auth = Firebase.auth
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Войдите в аккаунт Google для доступа к облачным данным.")
+
+    private fun sanitizeId(raw: String, prefix: String): String {
+        val cleaned = raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+        return cleaned.ifBlank { "${prefix}_${System.currentTimeMillis()}" }
+    }
+
+    fun observeStories(): Flow<List<StoryProject>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/stories"
+        emitAll(
+            db.collection("users").document(uid).collection("stories")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents
+                        .mapNotNull { doc -> parseStory(doc) }
+                        .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeSaves(): Flow<List<CloudSaveSlot>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/saves"
+        emitAll(
+            db.collection("users").document(uid).collection("saves")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents
+                        .mapNotNull { doc -> parseSave(doc) }
+                        .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertStory(story: StoryProject): Result<StoryProject> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/stories"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeId(story.id, "story")
+            val docRef = db.collection("users").document(uid).collection("stories").document(safeId)
+            docPath = docRef.path
+
+            val normalized = story.copy(
+                id = safeId,
+                userId = uid,
+                title = story.title.trim().ifBlank { "Без названия" }.take(120),
+                author = story.author.trim().take(80),
+                synopsis = story.synopsis.trim().take(600),
+                coverKey = story.coverKey.take(240),
+                startSceneId = story.startSceneId.ifBlank { story.scenes.firstOrNull()?.id.orEmpty() }.take(128),
+                hudConfig = story.hudConfig.copy(
+                    typewriterSpeed = story.hudConfig.typewriterSpeed.coerceIn(0, 120),
+                    dialogueBoxOpacity = story.hudConfig.dialogueBoxOpacity.coerceIn(0.4f, 1.0f)
+                ),
+                stats = story.stats.take(20),
+                characters = story.characters.take(60),
+                backgrounds = story.backgrounds.take(80),
+                audioTracks = story.audioTracks.take(60),
+                scenes = story.scenes.take(200)
+            )
+
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val updatePayload = storyToMutableMap(normalized)
+                docRef.update(updatePayload).await()
+            } else {
+                val createPayload = storyToMutableMap(normalized).toMutableMap()
+                createPayload["userId"] = uid
+                createPayload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(createPayload).await()
+            }
+            Result.success(normalized)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/stories/$storyId"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeId(storyId, "story")
+            val docRef = db.collection("users").document(uid).collection("stories").document(safeId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertSave(slot: CloudSaveSlot): Result<CloudSaveSlot> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/saves"
+        return try {
+            val uid = requireUserId()
+            val safeSaveId = sanitizeId(slot.id, "save")
+            val safeStoryId = sanitizeId(slot.storyId, "story")
+            val docRef = db.collection("users").document(uid).collection("saves").document(safeSaveId)
+            docPath = docRef.path
+
+            val normalized = slot.copy(
+                id = safeSaveId,
+                userId = uid,
+                storyId = safeStoryId,
+                storyTitle = slot.storyTitle.trim().ifBlank { "Новелла" }.take(120),
+                slotLabel = slot.slotLabel.trim().ifBlank { "Сохранение" }.take(80),
+                sceneId = slot.sceneId.trim().ifBlank { "scene_1" }.take(128),
+                sceneTitle = slot.sceneTitle.trim().take(120),
+                scenePreview = slot.scenePreview.trim().take(240),
+                statValues = slot.statValues.entries.take(25).associate { it.key to it.value },
+                visitedSceneIds = slot.visitedSceneIds.take(500)
+            )
+
+            val existing = docRef.get().await()
+            val mutablePayload = mapOf(
+                "storyTitle" to normalized.storyTitle,
+                "slotLabel" to normalized.slotLabel,
+                "sceneId" to normalized.sceneId,
+                "sceneTitle" to normalized.sceneTitle,
+                "scenePreview" to normalized.scenePreview,
+                "statValues" to normalized.statValues.mapValues { it.value.toLong() },
+                "visitedSceneIds" to normalized.visitedSceneIds,
+                "autoSave" to normalized.autoSave,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing.exists()) {
+                docRef.update(mutablePayload).await()
+            } else {
+                val createPayload = mutablePayload.toMutableMap()
+                createPayload["userId"] = uid
+                createPayload["storyId"] = normalized.storyId
+                createPayload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(createPayload).await()
+            }
+            Result.success(normalized)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSave(saveId: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/saves/$saveId"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeId(saveId, "save")
+            val docRef = db.collection("users").document(uid).collection("saves").document(safeId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun storyToMutableMap(s: StoryProject): Map<String, Any> = mapOf(
+        "title" to s.title,
+        "author" to s.author,
+        "synopsis" to s.synopsis,
+        "coverKey" to s.coverKey,
+        "startSceneId" to s.startSceneId,
+        "sceneCount" to s.scenes.size.toLong(),
+        "characterCount" to s.characters.size.toLong(),
+        "hudConfig" to mapOf(
+            "showStatsBar" to s.hudConfig.showStatsBar,
+            "showHealthBar" to s.hudConfig.showHealthBar,
+            "showCharacterNames" to s.hudConfig.showCharacterNames,
+            "showSceneCounter" to s.hudConfig.showSceneCounter,
+            "typewriterSpeed" to s.hudConfig.typewriterSpeed.toLong(),
+            "dialogueBoxOpacity" to s.hudConfig.dialogueBoxOpacity.toDouble()
+        ),
+        "stats" to s.stats.map { st ->
+            mapOf(
+                "id" to st.id,
+                "name" to st.name,
+                "initialValue" to st.initialValue.toLong(),
+                "minValue" to st.minValue.toLong(),
+                "maxValue" to st.maxValue.toLong(),
+                "colorHex" to st.colorHex,
+                "displayAsBar" to st.displayAsBar
+            )
+        },
+        "characters" to s.characters.map { c ->
+            mapOf(
+                "id" to c.id,
+                "name" to c.name,
+                "accentColorHex" to c.accentColorHex,
+                "portraitKey" to c.portraitKey
+            )
+        },
+        "backgrounds" to s.backgrounds.map { m ->
+            mapOf(
+                "id" to m.id,
+                "name" to m.name,
+                "assetKey" to m.assetKey,
+                "assetKind" to m.assetKind.name
+            )
+        },
+        "audioTracks" to s.audioTracks.map { m ->
+            mapOf(
+                "id" to m.id,
+                "name" to m.name,
+                "assetKey" to m.assetKey,
+                "assetKind" to m.assetKind.name
+            )
+        },
+        "scenes" to s.scenes.map { sc ->
+            mapOf(
+                "id" to sc.id,
+                "title" to sc.title,
+                "speakerId" to sc.speakerId,
+                "text" to sc.text,
+                "backgroundId" to sc.backgroundId,
+                "backgroundAnim" to sc.backgroundAnim.name,
+                "musicId" to sc.musicId,
+                "charactersOnStage" to sc.charactersOnStage.map { st ->
+                    mapOf(
+                        "characterId" to st.characterId,
+                        "position" to st.position.name,
+                        "animation" to st.animation.name,
+                        "activeSpeaker" to st.activeSpeaker
+                    )
+                },
+                "choices" to sc.choices.map { ch ->
+                    mapOf(
+                        "id" to ch.id,
+                        "text" to ch.text,
+                        "targetSceneId" to ch.targetSceneId,
+                        "statEffects" to ch.statEffects.mapValues { it.value.toLong() },
+                        "badgeText" to ch.badgeText
+                    )
+                },
+                "nextSceneId" to sc.nextSceneId,
+                "entryStatEffects" to sc.entryStatEffects.mapValues { it.value.toLong() }
+            )
+        },
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    private fun parseStory(doc: DocumentSnapshot): StoryProject? {
+        val data = doc.data ?: return null
+        val hudMap = data["hudConfig"] as? Map<String, Any?> ?: emptyMap()
+        val hud = HudConfig(
+            showStatsBar = hudMap["showStatsBar"] as? Boolean ?: true,
+            showHealthBar = hudMap["showHealthBar"] as? Boolean ?: true,
+            showCharacterNames = hudMap["showCharacterNames"] as? Boolean ?: true,
+            showSceneCounter = hudMap["showSceneCounter"] as? Boolean ?: true,
+            typewriterSpeed = ((hudMap["typewriterSpeed"] as? Number)?.toInt() ?: 24).coerceIn(0, 120),
+            dialogueBoxOpacity = ((hudMap["dialogueBoxOpacity"] as? Number)?.toFloat() ?: 0.9f).coerceIn(0.4f, 1.0f)
+        )
+
+        val stats = (data["stats"] as? List<*>)?.mapNotNull { item ->
+            val m = item as? Map<String, Any?> ?: return@mapNotNull null
+            StatDef(
+                id = m["id"] as? String ?: return@mapNotNull null,
+                name = m["name"] as? String ?: "Показатель",
+                initialValue = (m["initialValue"] as? Number)?.toInt() ?: 100,
+                minValue = (m["minValue"] as? Number)?.toInt() ?: 0,
+                maxValue = (m["maxValue"] as? Number)?.toInt() ?: 100,
+                colorHex = m["colorHex"] as? String ?: "#F4B860",
+                displayAsBar = m["displayAsBar"] as? Boolean ?: true
+            )
+        } ?: emptyList()
+
+        val characters = (data["characters"] as? List<*>)?.mapNotNull { item ->
+            val m = item as? Map<String, Any?> ?: return@mapNotNull null
+            CharacterDef(
+                id = m["id"] as? String ?: return@mapNotNull null,
+                name = m["name"] as? String ?: "Персонаж",
+                accentColorHex = m["accentColorHex"] as? String ?: "#F4B860",
+                portraitKey = m["portraitKey"] as? String ?: ""
+            )
+        } ?: emptyList()
+
+        fun parseAssets(rawList: Any?, fallbackKind: AssetKind): List<MediaAsset> =
+            (rawList as? List<*>)?.mapNotNull { item ->
+                val m = item as? Map<String, Any?> ?: return@mapNotNull null
+                MediaAsset(
+                    id = m["id"] as? String ?: return@mapNotNull null,
+                    name = m["name"] as? String ?: "Файл",
+                    assetKey = m["assetKey"] as? String ?: "",
+                    assetKind = AssetKind.fromRaw(m["assetKind"] as? String ?: fallbackKind.name)
+                )
+            } ?: emptyList()
+
+        val scenes = (data["scenes"] as? List<*>)?.mapNotNull { item ->
+            val m = item as? Map<String, Any?> ?: return@mapNotNull null
+            val stage = (m["charactersOnStage"] as? List<*>)?.mapNotNull { sItem ->
+                val sm = sItem as? Map<String, Any?> ?: return@mapNotNull null
+                StageCharacter(
+                    characterId = sm["characterId"] as? String ?: return@mapNotNull null,
+                    position = CharacterPosition.fromRaw(sm["position"] as? String),
+                    animation = CharacterAnimation.fromRaw(sm["animation"] as? String),
+                    activeSpeaker = sm["activeSpeaker"] as? Boolean ?: false
+                )
+            } ?: emptyList()
+
+            val choices = (m["choices"] as? List<*>)?.mapNotNull { cItem ->
+                val cm = cItem as? Map<String, Any?> ?: return@mapNotNull null
+                val eff = (cm["statEffects"] as? Map<*, *>)?.entries?.mapNotNull { e ->
+                    val k = e.key as? String ?: return@mapNotNull null
+                    val v = (e.value as? Number)?.toInt() ?: return@mapNotNull null
+                    k to v
+                }?.toMap() ?: emptyMap()
+                DialogueChoice(
+                    id = cm["id"] as? String ?: return@mapNotNull null,
+                    text = cm["text"] as? String ?: "",
+                    targetSceneId = cm["targetSceneId"] as? String ?: "",
+                    statEffects = eff,
+                    badgeText = cm["badgeText"] as? String ?: ""
+                )
+            } ?: emptyList()
+
+            val entryEffects = (m["entryStatEffects"] as? Map<*, *>)?.entries?.mapNotNull { e ->
+                val k = e.key as? String ?: return@mapNotNull null
+                val v = (e.value as? Number)?.toInt() ?: return@mapNotNull null
+                k to v
+            }?.toMap() ?: emptyMap()
+
+            SceneNode(
+                id = m["id"] as? String ?: return@mapNotNull null,
+                title = m["title"] as? String ?: "Сцена",
+                speakerId = m["speakerId"] as? String ?: "",
+                text = m["text"] as? String ?: "",
+                backgroundId = m["backgroundId"] as? String ?: "",
+                backgroundAnim = BackgroundAnimation.fromRaw(m["backgroundAnim"] as? String),
+                musicId = m["musicId"] as? String ?: "",
+                charactersOnStage = stage,
+                choices = choices,
+                nextSceneId = m["nextSceneId"] as? String ?: "",
+                entryStatEffects = entryEffects
+            )
+        } ?: emptyList()
+
+        return StoryProject(
+            id = doc.id,
+            userId = data["userId"] as? String ?: "",
+            title = data["title"] as? String ?: "Без названия",
+            author = data["author"] as? String ?: "",
+            synopsis = data["synopsis"] as? String ?: "",
+            coverKey = data["coverKey"] as? String ?: "builtin:bg_station",
+            startSceneId = data["startSceneId"] as? String ?: scenes.firstOrNull()?.id.orEmpty(),
+            hudConfig = hud,
+            stats = stats,
+            characters = characters,
+            backgrounds = parseAssets(data["backgrounds"], AssetKind.BACKGROUND),
+            audioTracks = parseAssets(data["audioTracks"], AssetKind.AUDIO),
+            scenes = scenes,
+            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    private fun parseSave(doc: DocumentSnapshot): CloudSaveSlot? {
+        val data = doc.data ?: return null
+        val statMap = (data["statValues"] as? Map<*, *>)?.entries?.mapNotNull { e ->
+            val k = e.key as? String ?: return@mapNotNull null
+            val v = (e.value as? Number)?.toInt() ?: return@mapNotNull null
+            k to v
+        }?.toMap() ?: emptyMap()
+
+        val visited = (data["visitedSceneIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+
+        return CloudSaveSlot(
+            id = doc.id,
+            userId = data["userId"] as? String ?: "",
+            storyId = data["storyId"] as? String ?: "",
+            storyTitle = data["storyTitle"] as? String ?: "",
+            slotLabel = data["slotLabel"] as? String ?: "Сохранение",
+            sceneId = data["sceneId"] as? String ?: "",
+            sceneTitle = data["sceneTitle"] as? String ?: "",
+            scenePreview = data["scenePreview"] as? String ?: "",
+            statValues = statMap,
+            visitedSceneIds = visited,
+            autoSave = data["autoSave"] as? Boolean ?: false,
+            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+}

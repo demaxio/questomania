@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "StoryProject": {
+      "title": "StoryProject",
+      "description": "Визуальная новелла пользователя с настройками интерфейса, характеристиками, персонажами, ресурсами и разветвлёнными сценами.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID владельца новеллы (равен request.auth.uid)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Название новеллы."
+        },
+        "author": {
+          "type": "string",
+          "description": "Имя автора."
+        },
+        "synopsis": {
+          "type": "string",
+          "description": "Краткое описание сюжета."
+        },
+        "coverKey": {
+          "type": "string",
+          "description": "Ключ встроенной обложки или ID фонового ресурса."
+        },
+        "startSceneId": {
+          "type": "string",
+          "description": "ID стартовой сцены."
+        },
+        "sceneCount": {
+          "type": "integer",
+          "description": "Количество сцен в проекте."
+        },
+        "characterCount": {
+          "type": "integer",
+          "description": "Количество персонажей."
+        },
+        "hudConfig": {
+          "type": "object",
+          "description": "Настройки видимости показателей, здоровья, имён и скорости текста."
+        },
+        "stats": {
+          "type": "array",
+          "description": "Список пользовательских показателей и здоровья."
+        },
+        "characters": {
+          "type": "array",
+          "description": "Список персонажей и ссылок на их портреты."
+        },
+        "backgrounds": {
+          "type": "array",
+          "description": "Метаданные фоновых изображений (встроенные ключи или локальные имена файлов)."
+        },
+        "audioTracks": {
+          "type": "array",
+          "description": "Метаданные музыкальных треков."
+        },
+        "scenes": {
+          "type": "array",
+          "description": "Список сцен, диалогов, позиций персонажей, анимаций и выборов."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Время создания (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Время обновления (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "author",
+        "synopsis",
+        "coverKey",
+        "startSceneId",
+        "sceneCount",
+        "characterCount",
+        "hudConfig",
+        "stats",
+        "characters",
+        "backgrounds",
+        "audioTracks",
+        "scenes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSaveSlot": {
+      "title": "CloudSaveSlot",
+      "description": "Облачный слот сохранения прогресса прохождения новеллы.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID владельца сохранения (равен request.auth.uid)."
+        },
+        "storyId": {
+          "type": "string",
+          "description": "ID сохраняемой новеллы."
+        },
+        "storyTitle": {
+          "type": "string",
+          "description": "Название новеллы."
+        },
+        "slotLabel": {
+          "type": "string",
+          "description": "Название слота сохранения."
+        },
+        "sceneId": {
+          "type": "string",
+          "description": "ID текущей сцены."
+        },
+        "sceneTitle": {
+          "type": "string",
+          "description": "Заголовок текущей сцены."
+        },
+        "scenePreview": {
+          "type": "string",
+          "description": "Фрагмент текста сцены для предпросмотра."
+        },
+        "statValues": {
+          "type": "object",
+          "description": "Текущие значения здоровья и показателей."
+        },
+        "visitedSceneIds": {
+          "type": "array",
+          "description": "История посещённых сцен."
+        },
+        "autoSave": {
+          "type": "boolean",
+          "description": "Флаг автоматического сохранения."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Время создания (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Время последнего сохранения (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "storyId",
+        "storyTitle",
+        "slotLabel",
+        "sceneId",
+        "sceneTitle",
+        "scenePreview",
+        "statValues",
+        "visitedSceneIds",
+        "autoSave",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/stories/{storyId}": {
+      "schema": { "$ref": "StoryProject" },
+      "description": "Коллекция визуальных новелл конкретного пользователя."
+    },
+    "/users/{userId}/saves/{saveId}": {
+      "schema": { "$ref": "CloudSaveSlot" },
+      "description": "Облачные сохранения прогресса конкретного пользователя."
+    }
+  }
+}

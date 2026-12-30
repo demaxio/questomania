@@ -1,0 +1,6 @@
+{
+  "name": "Квестомания",
+  "description": "Конструктор и плеер интерактивных визуальных новелл с ветвящимися диалогами, анимациями, ресурсами и облачными сохранениями.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

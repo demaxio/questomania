@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHudConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll([
+          'showStatsBar',
+          'showHealthBar',
+          'showCharacterNames',
+          'showSceneCounter',
+          'typewriterSpeed',
+          'dialogueBoxOpacity'
+        ]) &&
+        cfg.keys().hasOnly([
+          'showStatsBar',
+          'showHealthBar',
+          'showCharacterNames',
+          'showSceneCounter',
+          'typewriterSpeed',
+          'dialogueBoxOpacity'
+        ]) &&
+        cfg.showStatsBar is bool &&
+        cfg.showHealthBar is bool &&
+        cfg.showCharacterNames is bool &&
+        cfg.showSceneCounter is bool &&
+        cfg.typewriterSpeed is int && cfg.typewriterSpeed >= 0 && cfg.typewriterSpeed <= 120 &&
+        cfg.dialogueBoxOpacity is number && cfg.dialogueBoxOpacity >= 0.4 && cfg.dialogueBoxOpacity <= 1.0;
+    }
+
+    function isValidStoryProject(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.author is string && data.author.size() <= 80 &&
+        data.synopsis is string && data.synopsis.size() <= 600 &&
+        data.coverKey is string && data.coverKey.size() <= 240 &&
+        data.startSceneId is string && data.startSceneId.size() <= 128 &&
+        data.sceneCount is int && data.sceneCount >= 0 && data.sceneCount <= 250 &&
+        data.characterCount is int && data.characterCount >= 0 && data.characterCount <= 80 &&
+        isValidHudConfig(data.hudConfig) &&
+        data.stats is list && data.stats.size() <= 20 &&
+        (data.stats.size() == 0 || data.stats[0] is map) &&
+        data.characters is list && data.characters.size() <= 60 &&
+        (data.characters.size() == 0 || data.characters[0] is map) &&
+        data.backgrounds is list && data.backgrounds.size() <= 80 &&
+        (data.backgrounds.size() == 0 || data.backgrounds[0] is map) &&
+        data.audioTracks is list && data.audioTracks.size() <= 60 &&
+        (data.audioTracks.size() == 0 || data.audioTracks[0] is map) &&
+        data.scenes is list && data.scenes.size() <= 200 &&
+        (data.scenes.size() == 0 || data.scenes[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudSaveSlot(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.storyId is string && isValidId(data.storyId) &&
+        data.storyTitle is string && data.storyTitle.size() >= 1 && data.storyTitle.size() <= 120 &&
+        data.slotLabel is string && data.slotLabel.size() >= 1 && data.slotLabel.size() <= 80 &&
+        data.sceneId is string && data.sceneId.size() >= 1 && data.sceneId.size() <= 128 &&
+        data.sceneTitle is string && data.sceneTitle.size() <= 120 &&
+        data.scenePreview is string && data.scenePreview.size() <= 240 &&
+        data.statValues is map && data.statValues.size() <= 25 &&
+        data.visitedSceneIds is list && data.visitedSceneIds.size() <= 500 &&
+        (data.visitedSceneIds.size() == 0 || data.visitedSceneIds[0] is string) &&
+        data.autoSave is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- User Visual Novels ---
+    match /users/{userId}/stories/{storyId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(storyId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(storyId) &&
+        incoming().keys().hasAll([
+          'userId', 'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
+          'sceneCount', 'characterCount', 'hudConfig', 'stats', 'characters',
+          'backgrounds', 'audioTracks', 'scenes', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
+          'sceneCount', 'characterCount', 'hudConfig', 'stats', 'characters',
+          'backgrounds', 'audioTracks', 'scenes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidStoryProject(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(storyId) &&
+        isValidStoryProject(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
+          'sceneCount', 'characterCount', 'hudConfig', 'stats', 'characters',
+          'backgrounds', 'audioTracks', 'scenes', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(storyId);
+    }
+
+    // --- User Cloud Save Slots ---
+    match /users/{userId}/saves/{saveId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(saveId);
+
+      allow create: if isOwner(userId) &&
+        isValidId(saveId) &&
+        incoming().keys().hasAll([
+          'userId', 'storyId', 'storyTitle', 'slotLabel', 'sceneId',
+          'sceneTitle', 'scenePreview', 'statValues', 'visitedSceneIds',
+          'autoSave', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'storyId', 'storyTitle', 'slotLabel', 'sceneId',
+          'sceneTitle', 'scenePreview', 'statValues', 'visitedSceneIds',
+          'autoSave', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCloudSaveSlot(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(saveId) &&
+        isValidCloudSaveSlot(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().storyId == existing().storyId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'storyTitle', 'slotLabel', 'sceneId', 'sceneTitle', 'scenePreview',
+          'statValues', 'visitedSceneIds', 'autoSave', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(saveId);
+    }
+  }
+}
