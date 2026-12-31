@@ -5,6 +5,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
@@ -246,6 +247,68 @@ fun interpolateTextWithSpans(
     return curText to curSpans
 }
 
+data class ActiveTextStyle(
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val underline: Boolean = false,
+    val colorHex: String = ""
+)
+
+/**
+ * Returns the formatting state active across [selStart, selEnd) (or at cursor position
+ * when collapsed) so the formatting toolbar reflects existing styles on the selected text.
+ */
+fun getActiveStyleAtSelection(
+    textLength: Int,
+    spans: List<RichTextSpan>,
+    selStart: Int,
+    selEnd: Int
+): ActiveTextStyle {
+    if (spans.isEmpty() || textLength == 0) return ActiveTextStyle()
+    val start = minOf(selStart, selEnd).coerceIn(0, textLength)
+    val end = maxOf(selStart, selEnd).coerceIn(0, textLength)
+    if (start == end) {
+        val probe = if (start > 0) start - 1 else 0
+        val matching = spans.filter { probe >= it.start && probe < it.end }
+        return ActiveTextStyle(
+            bold = matching.any { it.bold },
+            italic = matching.any { it.italic },
+            underline = matching.any { it.underline },
+            colorHex = matching.lastOrNull { it.colorHex.isNotBlank() }?.colorHex.orEmpty()
+        )
+    }
+    var boldCount = 0
+    var italicCount = 0
+    var underCount = 0
+    var commonColor: String? = null
+    val len = end - start
+    for (i in start until end) {
+        var b = false
+        var it = false
+        var u = false
+        var c = ""
+        for (sp in spans) {
+            if (i >= sp.start && i < sp.end) {
+                if (sp.bold) b = true
+                if (sp.italic) it = true
+                if (sp.underline) u = true
+                if (sp.colorHex.isNotBlank()) c = sp.colorHex
+            }
+        }
+        if (b) boldCount++
+        if (it) italicCount++
+        if (u) underCount++
+        if (i == start) commonColor = c
+        else if (!commonColor.equals(c, ignoreCase = true)) commonColor = ""
+    }
+    return ActiveTextStyle(
+        bold = boldCount == len,
+        italic = italicCount == len,
+        underline = underCount == len,
+        colorHex = commonColor.orEmpty()
+    )
+}
+
 /**
  * Builds a Compose [AnnotatedString] with stacked bold, italic, underline, and color spans.
  */
@@ -264,8 +327,9 @@ fun buildRichAnnotatedString(
             if (s < e) {
                 addStyle(
                     style = SpanStyle(
-                        fontWeight = if (sp.bold) FontWeight.Bold else null,
+                        fontWeight = if (sp.bold) FontWeight.ExtraBold else null,
                         fontStyle = if (sp.italic) FontStyle.Italic else null,
+                        fontSynthesis = FontSynthesis.All,
                         textDecoration = if (sp.underline) TextDecoration.Underline else null,
                         color = parseColorOrNull(sp.colorHex) ?: Color.Unspecified
                     ),

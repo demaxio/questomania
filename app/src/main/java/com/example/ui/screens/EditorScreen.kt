@@ -35,8 +35,10 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
@@ -103,6 +105,7 @@ import kotlin.math.roundToInt
 
 private val ACCENT_SWATCHES = listOf("#F4B860", "#E07A70", "#5CC8C2", "#A78BFA", "#66D19E")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EditorScreen(
     story: StoryProject?,
@@ -125,6 +128,8 @@ fun EditorScreen(
     onUpdateZeroScenes: (ZeroScenesConfig) -> Unit = {},
     onUpdateFontConfig: (FontConfig) -> Unit = {},
     onImportAsset: (Uri, AssetKind, String?) -> Unit,
+    onUpdateAsset: (MediaAsset) -> Unit = {},
+    onAddBackgroundAsset: (name: String, assetKey: String) -> Unit = { _, _ -> },
     onDeleteAsset: (MediaAsset) -> Unit,
     onPreviewAudio: (String) -> Unit,
     onStopAudio: () -> Unit,
@@ -142,6 +147,26 @@ fun EditorScreen(
     }
 
     var targetCharIdForPhoto by remember { mutableStateOf<String?>(null) }
+    var croppingBg by remember { mutableStateOf<MediaAsset?>(null) }
+
+    croppingBg?.let { targetBg ->
+        ImageCropEditorScreen(
+            assetKey = targetBg.assetKey,
+            imageName = targetBg.name,
+            kind = AssetKind.BACKGROUND,
+            mediaStore = mediaStore,
+            onSaved = { newKey, saveAsNew ->
+                if (saveAsNew) {
+                    onAddBackgroundAsset("${targetBg.name} (обрезка)".take(48), newKey)
+                } else {
+                    onUpdateAsset(targetBg.copy(assetKey = newKey))
+                }
+                croppingBg = null
+            },
+            onBack = { croppingBg = null }
+        )
+        return
+    }
 
     val bgPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -186,8 +211,7 @@ fun EditorScreen(
                     text = story.title,
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 3
                 )
                 Text(
                     text = "Редактор сценария и ресурсов",
@@ -222,18 +246,18 @@ fun EditorScreen(
             }
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             EditorSection.entries.forEach { sec ->
                 FilterChip(
                     selected = section == sec,
                     onClick = { onSelectSection(sec) },
-                    label = { Text(sec.labelRu, maxLines = 1) },
+                    label = { Text(sec.labelRu, maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("editor_tab_${sec.name.lowercase()}")
                 )
             }
@@ -272,6 +296,8 @@ fun EditorScreen(
                 onAddAudio = {
                     audioPicker.launch(arrayOf("audio/*"))
                 },
+                onUpdateAsset = onUpdateAsset,
+                onCropBackground = { bg -> croppingBg = bg },
                 onDeleteAsset = onDeleteAsset,
                 onPreviewAudio = onPreviewAudio,
                 onStopAudio = onStopAudio
@@ -359,7 +385,7 @@ private fun ScenesTab(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Поиск по #ID, названию или тексту…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text("#ID, название, текст", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotBlank()) {
@@ -798,11 +824,15 @@ private fun MediaTab(
     mediaStore: MediaStoreManager,
     onAddBackground: () -> Unit,
     onAddAudio: () -> Unit,
+    onUpdateAsset: (MediaAsset) -> Unit,
+    onCropBackground: (MediaAsset) -> Unit,
     onDeleteAsset: (MediaAsset) -> Unit,
     onPreviewAudio: (String) -> Unit,
     onStopAudio: () -> Unit
 ) {
     var playingTrackId by remember { mutableStateOf<String?>(null) }
+    var editingBackground by remember { mutableStateOf<MediaAsset?>(null) }
+    var renamingAudio by remember { mutableStateOf<MediaAsset?>(null) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
@@ -843,7 +873,7 @@ private fun MediaTab(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Фоны для телефона: вертикальный 9:16 (1080×1920), обложка — квадрат 1:1 (1024×1024).",
+                        text = "Фоны для телефона: вертикальный 9:16 (1080×1920), обложка — квадрат 1:1 (1024×1024). Нажмите на фон, чтобы переименовать или обрезать.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -877,7 +907,9 @@ private fun MediaTab(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { editingBackground = bg }
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -899,8 +931,7 @@ private fun MediaTab(
                             text = bg.name,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2
                         )
                         Text(
                             text = sizeLabel,
@@ -913,6 +944,9 @@ private fun MediaTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2
                         )
+                    }
+                    IconButton(onClick = { editingBackground = bg }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Редактировать фон", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = { onDeleteAsset(bg) }) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить фон", tint = MaterialTheme.colorScheme.error)
@@ -936,7 +970,9 @@ private fun MediaTab(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { renamingAudio = tr }
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -957,14 +993,16 @@ private fun MediaTab(
                             text = tr.name,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2
                         )
                         Text(
                             text = if (tr.assetKey.startsWith("local:")) "Аудиофайл пользователя" else "Встроенный эмбиент",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    IconButton(onClick = { renamingAudio = tr }) {
+                        Icon(Icons.Rounded.Edit, contentDescription = "Переименовать трек", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(
                         onClick = {
@@ -995,6 +1033,102 @@ private fun MediaTab(
                 }
             }
         }
+    }
+
+    editingBackground?.let { bg ->
+        var nameInput by remember(bg.id) { mutableStateOf(bg.name) }
+        AlertDialog(
+            onDismissRequest = { editingBackground = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            title = { Text("Редактировать фон", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StoryImage(
+                        assetKey = bg.assetKey,
+                        kind = AssetKind.BACKGROUND,
+                        mediaStore = mediaStore,
+                        contentDescription = bg.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it.take(48) },
+                        label = { Text("Название фона") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val trimmed = nameInput.trim().ifBlank { bg.name }
+                            val updated = bg.copy(name = trimmed)
+                            if (trimmed != bg.name) onUpdateAsset(updated)
+                            editingBackground = null
+                            onCropBackground(updated)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Редактор обрезки и отражения")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateAsset(bg.copy(name = nameInput.trim().ifBlank { bg.name }))
+                        editingBackground = null
+                    },
+                    enabled = nameInput.isNotBlank()
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Сохранить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBackground = null }) { Text("Отмена") }
+            }
+        )
+    }
+
+    renamingAudio?.let { tr ->
+        var nameInput by remember(tr.id) { mutableStateOf(tr.name) }
+        AlertDialog(
+            onDismissRequest = { renamingAudio = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            title = { Text("Переименовать музыку", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it.take(48) },
+                    label = { Text("Название трека") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateAsset(tr.copy(name = nameInput.trim().ifBlank { tr.name }))
+                        renamingAudio = null
+                    },
+                    enabled = nameInput.isNotBlank()
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Сохранить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingAudio = null }) { Text("Отмена") }
+            }
+        )
     }
 }
 

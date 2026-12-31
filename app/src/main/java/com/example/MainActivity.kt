@@ -368,6 +368,8 @@ private fun KvestomaniaApp(
                         onImportAsset = { uri, kind, charId ->
                             viewModel.importAsset(uri, kind, charId)
                         },
+                        onUpdateAsset = { viewModel.updateAsset(it) },
+                        onAddBackgroundAsset = { name, key -> viewModel.addBackgroundAsset(name, key) },
                         onDeleteAsset = { viewModel.deleteAsset(it) },
                         onPreviewAudio = { viewModel.previewAudio(it) },
                         onStopAudio = { viewModel.stopAudio() }
@@ -377,6 +379,7 @@ private fun KvestomaniaApp(
                         userEmail = userEmail,
                         userName = userName,
                         savesState = savesState,
+                        stories = stories,
                         activeStory = activeStory,
                         onResumeSave = { viewModel.resumeFromSave(it) },
                         onDeleteSave = { viewModel.deleteSaveSlot(it) },

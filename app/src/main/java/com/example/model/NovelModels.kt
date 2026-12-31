@@ -63,7 +63,7 @@ enum class AssetKind(val labelRu: String) {
 @Keep
 enum class ZeroBgStyle(val labelRu: String) {
     DARK("Тёмный фон"),
-    BLURRED_MENU("Размытый фон с меню");
+    BLURRED_MENU("Размытый фон (Помощь/Авторы)");
 
     companion object {
         fun fromRaw(raw: String?): ZeroBgStyle =

@@ -713,6 +713,7 @@ fun PlayerScreen(
 
     if (showSaveDialog) {
         QuickSaveCloudDialog(
+            story = story,
             saves = saves.filter { it.storyId == story.id },
             sceneTitle = scene.title,
             onSave = { label ->
@@ -738,6 +739,7 @@ fun PlayerScreen(
 
 @Composable
 private fun QuickSaveCloudDialog(
+    story: StoryProject,
     saves: List<CloudSaveSlot>,
     sceneTitle: String,
     onSave: (String) -> Unit,
@@ -784,6 +786,9 @@ private fun QuickSaveCloudDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(saves, key = { it.id }) { slot ->
+                            val matchedScene = story.scenes.firstOrNull { it.id == slot.sceneId }
+                            val fullTitle = matchedScene?.title?.ifBlank { slot.sceneTitle } ?: slot.sceneTitle
+                            val sceneNumber = matchedScene?.sceneNumber ?: 0
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -792,17 +797,40 @@ private fun QuickSaveCloudDialog(
                                     .fillMaxWidth()
                                     .clickable { onLoad(slot) }
                             ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
                                         text = slot.slotLabel,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = if (slot.autoSave) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                                     )
-                                    Text(
-                                        text = slot.sceneTitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (sceneNumber > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "#$sceneNumber",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = fullTitle.ifBlank { "Без названия" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -888,53 +916,30 @@ private fun ZeroMenuOverlay(
     onClose: () -> Unit
 ) {
     val cfg = story.zeroScenes
-    val useBlurredBg = cfg.bgStyle == ZeroBgStyle.BLURRED_MENU
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0E0B1A))
     ) {
-        if (useBlurredBg) {
-            StoryImage(
-                assetKey = story.coverKey,
-                kind = AssetKind.BACKGROUND,
-                mediaStore = mediaStore,
-                contentDescription = story.title,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(18.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color(0x990E0B1A),
-                            0.5f to Color(0xC00E0B1A),
-                            1f to Color(0xE80E0B1A)
-                        )
+        // Main menu keeps a crisp (non-blurred) cover image; blur applies only to Help/Authors sub-pages.
+        StoryImage(
+            assetKey = story.coverKey,
+            kind = AssetKind.BACKGROUND,
+            mediaStore = mediaStore,
+            contentDescription = story.title,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0f to if (cfg.bgStyle == ZeroBgStyle.DARK) Color(0xCC0E0B1A) else Color(0x780E0B1A),
+                        0.45f to if (cfg.bgStyle == ZeroBgStyle.DARK) Color(0xDC0E0B1A) else Color(0xA80E0B1A),
+                        1f to if (cfg.bgStyle == ZeroBgStyle.DARK) Color(0xFA0E0B1A) else Color(0xDC0E0B1A)
                     )
-            )
-        } else {
-            StoryImage(
-                assetKey = story.coverKey,
-                kind = AssetKind.BACKGROUND,
-                mediaStore = mediaStore,
-                contentDescription = story.title,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color(0xCC0E0B1A),
-                            0.45f to Color(0xDC0E0B1A),
-                            1f to Color(0xFA0E0B1A)
-                        )
-                    )
-            )
-        }
+                )
+        )
 
         IconButton(
             onClick = onClose,

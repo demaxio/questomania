@@ -9,15 +9,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 val PlayfairDisplayFontFamily = FontFamily(
-    Font(R.font.playfair_display, FontWeight.Normal),
-    Font(R.font.playfair_display, FontWeight.Bold)
+    Font(R.font.playfair_display, FontWeight.Normal)
 )
 
 val ManropeFontFamily = FontFamily(
-    Font(R.font.manrope, FontWeight.Normal),
-    Font(R.font.manrope, FontWeight.Medium),
-    Font(R.font.manrope, FontWeight.SemiBold),
-    Font(R.font.manrope, FontWeight.Bold)
+    Font(R.font.manrope, FontWeight.Normal)
 )
 
 val AppTypography = Typography(

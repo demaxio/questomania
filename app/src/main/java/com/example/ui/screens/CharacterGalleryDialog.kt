@@ -216,7 +216,7 @@ fun CharacterGalleryScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Поиск по названию образа…") },
+                        placeholder = { Text("Поиск образа…", maxLines = 1) },
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier.weight(1f)

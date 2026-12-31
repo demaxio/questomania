@@ -82,6 +82,7 @@ import com.example.data.adjustSpansForTextEdit
 import com.example.data.applyStyleToRange
 import com.example.data.clearStylesInRange
 import com.example.data.computePredecessorStatHints
+import com.example.data.getActiveStyleAtSelection
 import com.example.data.matchesSceneQuery
 import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
@@ -424,73 +425,64 @@ fun SceneEditorScreen(
                     val selStart = minOf(textFieldValue.selection.start, textFieldValue.selection.end)
                     val selEnd = maxOf(textFieldValue.selection.start, textFieldValue.selection.end)
                     val hasSelection = selEnd > selStart
+                    val activeStyle = remember(textSpans, selStart, selEnd, textFieldValue.text.length) {
+                        getActiveStyleAtSelection(textFieldValue.text.length, textSpans, selStart, selEnd)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = {
-                                        if (hasSelection) {
-                                            textSpans = applyStyleToRange(
-                                                textFieldValue.text.length, textSpans, selStart, selEnd, toggleBold = true
-                                            )
-                                        }
-                                    },
-                                    enabled = hasSelection,
-                                    modifier = Modifier.testTag("rich_bold_button")
-                                ) {
-                                    Icon(Icons.Rounded.FormatBold, contentDescription = "Жирный")
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (hasSelection) {
-                                            textSpans = applyStyleToRange(
-                                                textFieldValue.text.length, textSpans, selStart, selEnd, toggleItalic = true
-                                            )
-                                        }
-                                    },
-                                    enabled = hasSelection,
-                                    modifier = Modifier.testTag("rich_italic_button")
-                                ) {
-                                    Icon(Icons.Rounded.FormatItalic, contentDescription = "Курсив")
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (hasSelection) {
-                                            textSpans = applyStyleToRange(
-                                                textFieldValue.text.length, textSpans, selStart, selEnd, toggleUnderline = true
-                                            )
-                                        }
-                                    },
-                                    enabled = hasSelection,
-                                    modifier = Modifier.testTag("rich_underline_button")
-                                ) {
-                                    Icon(Icons.Rounded.FormatUnderlined, contentDescription = "Подчёркнутый")
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (hasSelection) {
-                                            textSpans = clearStylesInRange(
-                                                textFieldValue.text.length, textSpans, selStart, selEnd
-                                            )
-                                        }
-                                    },
-                                    enabled = hasSelection,
-                                    modifier = Modifier.testTag("rich_clear_button")
-                                ) {
-                                    Icon(Icons.Rounded.FormatClear, contentDescription = "Сбросить стиль")
-                                }
+                        FormatToggleButton(
+                            active = activeStyle.bold,
+                            enabled = hasSelection,
+                            icon = Icons.Rounded.FormatBold,
+                            contentDescription = "Жирный",
+                            testTag = "rich_bold_button",
+                            onClick = {
+                                textSpans = applyStyleToRange(
+                                    textFieldValue.text.length, textSpans, selStart, selEnd, toggleBold = true
+                                )
                             }
-                        }
+                        )
+                        FormatToggleButton(
+                            active = activeStyle.italic,
+                            enabled = hasSelection,
+                            icon = Icons.Rounded.FormatItalic,
+                            contentDescription = "Курсив",
+                            testTag = "rich_italic_button",
+                            onClick = {
+                                textSpans = applyStyleToRange(
+                                    textFieldValue.text.length, textSpans, selStart, selEnd, toggleItalic = true
+                                )
+                            }
+                        )
+                        FormatToggleButton(
+                            active = activeStyle.underline,
+                            enabled = hasSelection,
+                            icon = Icons.Rounded.FormatUnderlined,
+                            contentDescription = "Подчёркнутый",
+                            testTag = "rich_underline_button",
+                            onClick = {
+                                textSpans = applyStyleToRange(
+                                    textFieldValue.text.length, textSpans, selStart, selEnd, toggleUnderline = true
+                                )
+                            }
+                        )
+                        FormatToggleButton(
+                            active = false,
+                            enabled = hasSelection,
+                            icon = Icons.Rounded.FormatClear,
+                            contentDescription = "Сбросить стиль",
+                            testTag = "rich_clear_button",
+                            onClick = {
+                                textSpans = clearStylesInRange(
+                                    textFieldValue.text.length, textSpans, selStart, selEnd
+                                )
+                            }
+                        )
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(
@@ -501,6 +493,7 @@ fun SceneEditorScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RICH_TEXT_COLORS.forEach { sw ->
+                            val isColorActive = activeStyle.colorHex.equals(sw.hex, ignoreCase = true)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -512,12 +505,25 @@ fun SceneEditorScreen(
                                         )
                                     }
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(parseHexColor(sw.hex).copy(alpha = if (hasSelection) 1f else 0.42f))
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = parseHexColor(sw.hex).copy(alpha = if (hasSelection || isColorActive) 1f else 0.42f),
+                                    border = if (isColorActive) BorderStroke(2.5.dp, MaterialTheme.colorScheme.onSurface) else null,
+                                    modifier = Modifier.size(if (isColorActive) 32.dp else 28.dp)
+                                ) {
+                                    if (isColorActive) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (sw.hex.equals("#FFFFFF", true) || sw.hex.equals("#FACC15", true) || sw.hex.equals("#CBD5E1", true)) Color.Black else Color.White
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1202,7 +1208,7 @@ private fun ScenePickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Поиск по #ID, названию или тексту…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text("#ID, название, текст", maxLines = 1) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotBlank()) {
@@ -1278,8 +1284,7 @@ private fun ScenePickerDialog(
                                     Text(
                                         text = sc.title,
                                         style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        maxLines = 2
                                     )
                                     if (sc.text.isNotBlank()) {
                                         Text(
@@ -1340,7 +1345,7 @@ private fun GalleryImagePickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Поиск по названию образа…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text("Поиск образа…", maxLines = 1) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotBlank()) {
@@ -1451,6 +1456,41 @@ private fun EditorCard(
             )
             Spacer(Modifier.height(10.dp))
             content()
+        }
+    }
+}
+
+@Composable
+private fun FormatToggleButton(
+    active: Boolean,
+    enabled: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (active) 1.5.dp else 1.dp,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        IconButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = Modifier.testTag(testTag)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = when {
+                    active -> MaterialTheme.colorScheme.primary
+                    enabled -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                }
+            )
         }
     }
 }

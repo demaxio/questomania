@@ -54,6 +54,7 @@ fun SavesCloudScreen(
     userEmail: String,
     userName: String,
     savesState: UiState<List<CloudSaveSlot>>,
+    stories: List<StoryProject> = emptyList(),
     activeStory: StoryProject?,
     onResumeSave: (CloudSaveSlot) -> Unit,
     onDeleteSave: (String) -> Unit,
@@ -259,6 +260,11 @@ fun SavesCloudScreen(
                     }
                 } else {
                     items(saves, key = { it.id }) { slot ->
+                        val matchedScene = stories.firstOrNull { it.id == slot.storyId }
+                            ?.scenes?.firstOrNull { it.id == slot.sceneId }
+                        val fullSceneTitle = matchedScene?.title?.ifBlank { slot.sceneTitle } ?: slot.sceneTitle
+                        val sceneNumber = matchedScene?.sceneNumber ?: 0
+
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -273,7 +279,10 @@ fun SavesCloudScreen(
                                 modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -292,19 +301,33 @@ fun SavesCloudScreen(
                                         )
                                     }
                                     Text(
-                                        text = "${slot.storyTitle} — ${slot.sceneTitle}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = slot.storyTitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    if (slot.scenePreview.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (sceneNumber > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "#$sceneNumber",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                         Text(
-                                            text = slot.scenePreview,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = fullSceneTitle.ifBlank { "Без названия" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }

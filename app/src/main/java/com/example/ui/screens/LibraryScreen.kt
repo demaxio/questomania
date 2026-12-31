@@ -578,8 +578,7 @@ private fun StoryLibraryCard(
                     text = story.title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2
                 )
                 Text(
                     text = story.author.ifBlank { "Автор не указан" },

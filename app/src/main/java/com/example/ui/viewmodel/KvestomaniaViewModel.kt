@@ -528,6 +528,47 @@ class KvestomaniaViewModel(
         }
     }
 
+    fun updateAsset(updated: MediaAsset) {
+        val story = activeStory() ?: return
+        val cleanName = updated.name.trim().ifBlank { updated.name }.take(48)
+        val normalized = updated.copy(name = cleanName)
+        when (normalized.assetKind) {
+            AssetKind.BACKGROUND -> saveStory(
+                story.copy(
+                    backgrounds = story.backgrounds.map { if (it.id == normalized.id) normalized else it }
+                ),
+                toast = "Фон обновлён"
+            )
+            AssetKind.AUDIO -> saveStory(
+                story.copy(
+                    audioTracks = story.audioTracks.map { if (it.id == normalized.id) normalized else it }
+                ),
+                toast = "Название трека обновлено"
+            )
+            AssetKind.FONT -> saveStory(
+                story.copy(
+                    customFonts = story.customFonts.map { if (it.id == normalized.id) normalized else it }
+                ),
+                toast = "Название шрифта обновлено"
+            )
+            AssetKind.CHARACTER -> Unit
+        }
+    }
+
+    fun addBackgroundAsset(name: String, assetKey: String) {
+        val story = activeStory() ?: return
+        val asset = MediaAsset(
+            id = "bg_${System.currentTimeMillis() % 1000000}",
+            name = name.trim().ifBlank { "Фон" }.take(48),
+            assetKey = assetKey,
+            assetKind = AssetKind.BACKGROUND
+        )
+        saveStory(
+            story.copy(backgrounds = story.backgrounds + asset),
+            toast = "Сохранена копия фона «${asset.name}»"
+        )
+    }
+
     fun previewAudio(assetKey: String) {
         soundEngine.setMuted(false)
         soundEngine.playTrack(assetKey)
