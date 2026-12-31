@@ -466,11 +466,16 @@ fun PlayerScreen(
                     else -> 0.78f
                 }
 
-                val resolvedImage = ch.resolveImage(placement.imageId) ?: CharacterImageItem(
-                    id = "${ch.id}_fallback",
-                    name = ch.name,
-                    imageKey = ch.portraitKey
-                )
+                val resolvedImage = ch.resolveImage(placement.imageId)
+                    ?: if (ch.portraitKey.isNotBlank()) {
+                        CharacterImageItem(
+                            id = "${ch.id}_fallback",
+                            name = ch.name,
+                            imageKey = ch.portraitKey
+                        )
+                    } else {
+                        return@forEach
+                    }
                 AnimatedCharacterSprite(
                     imageItem = resolvedImage,
                     characterName = ch.name,

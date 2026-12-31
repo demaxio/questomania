@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -90,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.MediaStoreManager
 import com.example.data.RICH_TEXT_COLORS
 import com.example.data.RichTextVisualTransformation
+import com.example.data.STAT_PALETTE_32_COLORS
 import com.example.data.adjustSpansForTextEdit
 import com.example.data.applyStyleToRange
 import com.example.data.clearStylesInRange
@@ -633,48 +636,50 @@ fun SceneEditorScreen(
                     }
 
                     Spacer(Modifier.height(10.dp))
+                    val selectedSpeakerColorName = STAT_PALETTE_32_COLORS
+                        .firstOrNull { it.hex.equals(speakerColorOverrideHex, ignoreCase = true) }
+                        ?.nameRu
                     Text(
-                        text = "Цвет имени на слайде:",
+                        text = if (selectedSpeakerColorName != null) {
+                            "Цвет имени на слайде (32): $selectedSpeakerColorName"
+                        } else {
+                            "Цвет имени на слайде (32):"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = speakerColorOverrideHex.isBlank(),
                             onClick = { speakerColorOverrideHex = "" },
                             label = { Text("Авто") }
                         )
-                        RICH_TEXT_COLORS.forEach { sw ->
+                        STAT_PALETTE_32_COLORS.forEach { sw ->
                             val selected = speakerColorOverrideHex.equals(sw.hex, ignoreCase = true)
+                            val swColor = parseHexColor(sw.hex)
+                            val checkTint = if (swColor.luminance() > 0.55f) Color(0xFF111827) else Color.White
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .size(32.dp)
                                     .clip(CircleShape)
+                                    .background(swColor)
                                     .clickable { speakerColorOverrideHex = sw.hex }
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(parseHexColor(sw.hex))
-                                ) {
-                                    if (selected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (sw.hex.equals("#FFFFFF", true) || sw.hex.equals("#FACC15", true)) Color.Black else Color.White
-                                                )
-                                        )
-                                    }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = sw.nameRu,
+                                        tint = checkTint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }

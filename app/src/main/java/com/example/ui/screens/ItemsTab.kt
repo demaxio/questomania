@@ -224,7 +224,7 @@ fun ItemsTab(
                         Spacer(Modifier.width(12.dp))
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = item.name,
@@ -233,6 +233,21 @@ fun ItemsTab(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "\$${item.effectiveVarName()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                             if (item.description.isNotBlank()) {
                                 Text(
                                     text = item.description,
@@ -242,49 +257,38 @@ fun ItemsTab(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Text(
+                                text = item.fitMode.labelRu,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Text(
-                                        text = "\$${item.effectiveVarName()}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                IconButton(onClick = { onFindUsage(item.effectiveVarName()) }) {
+                                    Icon(
+                                        Icons.Rounded.Search,
+                                        contentDescription = "Где используется",
+                                        tint = MaterialTheme.colorScheme.tertiary
                                     )
                                 }
-                                Text(
-                                    text = item.fitMode.labelRu,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                IconButton(onClick = { editingItem = item }) {
+                                    Icon(
+                                        Icons.Rounded.Edit,
+                                        contentDescription = "Редактировать вещь",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteItem(item.id) }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Удалить вещь",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
-                        }
-                        IconButton(onClick = { onFindUsage(item.effectiveVarName()) }) {
-                            Icon(
-                                Icons.Rounded.Search,
-                                contentDescription = "Где используется",
-                                tint = MaterialTheme.colorScheme.tertiary
-                            )
-                        }
-                        IconButton(onClick = { editingItem = item }) {
-                            Icon(
-                                Icons.Rounded.Edit,
-                                contentDescription = "Редактировать вещь",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(onClick = { onDeleteItem(item.id) }) {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = "Удалить вещь",
-                                tint = MaterialTheme.colorScheme.error
-                            )
                         }
                     }
                 }

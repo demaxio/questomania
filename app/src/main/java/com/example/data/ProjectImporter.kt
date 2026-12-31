@@ -202,7 +202,7 @@ class ProjectImporter(
                         } else {
                             copyExtracted(extractedChars[id], charDir, "char")
                                 ?: origKey.takeIf { it.startsWith("builtin:") }
-                                ?: "builtin:char_alisa"
+                                ?: ""
                         }
                         val imagesArr = obj.optJSONArray("images")
                         val gallery = mutableListOf<CharacterImageItem>()

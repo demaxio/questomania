@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
@@ -134,8 +135,6 @@ import com.example.ui.components.parseHexColor
 import com.example.ui.viewmodel.EditorSection
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
-
-private val ACCENT_SWATCHES = listOf("#F4B860", "#E07A70", "#5CC8C2", "#A78BFA", "#66D19E")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -411,6 +410,13 @@ fun EditorScreen(
                 onFindUsage = { token -> usageSearchVar = token }
             )
 
+            EditorSection.STATS -> StatsTab(
+                story = story,
+                onUpsertStat = onUpsertStat,
+                onDeleteStat = onDeleteStat,
+                onFindUsage = { token -> usageSearchVar = token }
+            )
+
             EditorSection.MEDIA -> MediaTab(
                 story = story,
                 mediaStore = mediaStore,
@@ -430,7 +436,7 @@ fun EditorScreen(
                 onStopAudio = onStopAudio
             )
 
-            EditorSection.HUD -> HudAndStatsTab(
+            EditorSection.HUD -> HudTab(
                 story = story,
                 onUpdateHudConfig = onUpdateHudConfig,
                 onUpdateZeroScenes = onUpdateZeroScenes,
@@ -440,10 +446,7 @@ fun EditorScreen(
                         arrayOf("font/ttf", "application/x-font-ttf", "font/otf", "application/octet-stream", "*/*")
                     )
                 },
-                onDeleteFont = onDeleteAsset,
-                onUpsertStat = onUpsertStat,
-                onDeleteStat = onDeleteStat,
-                onFindUsage = { token -> usageSearchVar = token }
+                onDeleteFont = onDeleteAsset
             )
         }
     }
@@ -818,8 +821,9 @@ private fun CharactersTab(
                     editingChar = CharacterDef(
                         id = "char_${System.currentTimeMillis() % 1000000}",
                         name = "",
-                        accentColorHex = ACCENT_SWATCHES[story.characters.size % ACCENT_SWATCHES.size],
-                        portraitKey = "builtin:char_alisa"
+                        accentColorHex = STAT_PALETTE_32_COLORS[story.characters.size % STAT_PALETTE_32_COLORS.size].hex,
+                        portraitKey = "",
+                        images = emptyList()
                     )
                 },
                 shape = RoundedCornerShape(14.dp),
@@ -836,6 +840,7 @@ private fun CharactersTab(
         itemsIndexed(story.characters, key = { _, c -> c.id }) { _, ch ->
             val accent = parseHexColor(ch.accentColorHex)
             val galleryCount = ch.effectiveGallery().size
+            val previewKey = ch.portraitKey.ifBlank { ch.images.firstOrNull()?.imageKey.orEmpty() }
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -849,16 +854,33 @@ private fun CharactersTab(
                     modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StoryImage(
-                        assetKey = ch.portraitKey,
-                        kind = AssetKind.CHARACTER,
-                        mediaStore = mediaStore,
-                        contentDescription = ch.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(width = 58.dp, height = 74.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
+                    if (previewKey.isBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 58.dp, height = 74.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = "Нет изображения",
+                                tint = accent.copy(alpha = 0.75f),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    } else {
+                        StoryImage(
+                            assetKey = previewKey,
+                            kind = AssetKind.CHARACTER,
+                            mediaStore = mediaStore,
+                            contentDescription = ch.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 58.dp, height = 74.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -869,12 +891,12 @@ private fun CharactersTab(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Галерея образов: $galleryCount",
+                            text = if (galleryCount == 0) "Образов пока нет" else "Галерея образов: $galleryCount",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Нажмите для настройки и поиска",
+                            text = if (galleryCount == 0) "Нажмите, чтобы добавить образы" else "Нажмите для настройки и поиска",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -918,14 +940,16 @@ private fun CharactersTab(
     editingChar?.let { draft ->
         var name by remember(draft.id) { mutableStateOf(draft.name) }
         var colorHex by remember(draft.id) { mutableStateOf(draft.accentColorHex) }
-        var portrait by remember(draft.id) { mutableStateOf(draft.portraitKey) }
 
         AlertDialog(
             onDismissRequest = { editingChar = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
             title = { Text("Новый персонаж", style = MaterialTheme.typography.headlineSmall) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it.take(40) },
@@ -933,67 +957,69 @@ private fun CharactersTab(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Цвет плашки имени:", style = MaterialTheme.typography.labelMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ACCENT_SWATCHES.forEach { hex ->
-                            val selected = colorHex == hex
+                    val selectedCharColorName = STAT_PALETTE_32_COLORS
+                        .firstOrNull { it.hex.equals(colorHex, ignoreCase = true) }
+                        ?.nameRu
+                    Text(
+                        text = if (selectedCharColorName != null) {
+                            "Цвет плашки имени (32): $selectedCharColorName"
+                        } else {
+                            "Цвет плашки имени (32):"
+                        },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        STAT_PALETTE_32_COLORS.forEach { swatch ->
+                            val selected = colorHex.equals(swatch.hex, ignoreCase = true)
+                            val swatchColor = parseHexColor(swatch.hex)
+                            val checkTint = if (swatchColor.luminance() > 0.55f) Color(0xFF111827) else Color.White
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(parseHexColor(hex))
-                                    .clickable { colorHex = hex }
-                                    .padding(4.dp),
+                                    .background(swatchColor)
+                                    .clickable { colorHex = swatch.hex }
+                                    .testTag("char_color_${swatch.hex.removePrefix("#")}"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (selected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.background)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = swatch.nameRu,
+                                        tint = checkTint,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
                     }
-                    Text("Стартовый образ (потом можно добавить другие в галерею):", style = MaterialTheme.typography.labelSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = portrait == "builtin:char_alisa",
-                            onClick = { portrait = "builtin:char_alisa" },
-                            label = { Text("Образ 1") }
-                        )
-                        FilterChip(
-                            selected = portrait == "builtin:char_marcus",
-                            onClick = { portrait = "builtin:char_marcus" },
-                            label = { Text("Образ 2") }
-                        )
-                    }
+                    Text(
+                        text = "Персонаж создаётся без шаблонных картинок. Изображения и образы можно добавить после создания в редакторе персонажа.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val trimmed = name.trim()
-                        val initImg = CharacterImageItem(
-                            id = "img_${System.currentTimeMillis() % 1000000}",
-                            name = "Основной",
-                            imageKey = portrait,
-                            fadeBottom = true
-                        )
                         onUpsertCharacter(
                             draft.copy(
-                                name = trimmed,
+                                name = name.trim(),
                                 accentColorHex = colorHex,
-                                portraitKey = portrait,
-                                images = listOf(initImg)
+                                portraitKey = "",
+                                images = emptyList()
                             )
                         )
                         editingChar = null
                     },
                     enabled = name.isNotBlank()
-                ) { Text("Сохранить") }
+                ) { Text("Создать") }
             },
             dismissButton = {
                 TextButton(onClick = { editingChar = null }) { Text("Отмена") }
@@ -1328,21 +1354,17 @@ private fun MediaTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HudAndStatsTab(
+private fun HudTab(
     story: StoryProject,
     onUpdateHudConfig: (HudConfig) -> Unit,
     onUpdateZeroScenes: (ZeroScenesConfig) -> Unit,
     onUpdateFontConfig: (FontConfig) -> Unit,
     onImportFont: () -> Unit,
-    onDeleteFont: (MediaAsset) -> Unit,
-    onUpsertStat: (StatDef) -> Unit,
-    onDeleteStat: (String) -> Unit,
-    onFindUsage: (String) -> Unit = {}
+    onDeleteFont: (MediaAsset) -> Unit
 ) {
     val cfg = story.hudConfig
     val zero = story.zeroScenes
     val fonts = story.fontConfig
-    var editingStat by remember { mutableStateOf<StatDef?>(null) }
 
     // Local editing state for zero-scene pages prevents Firestore snapshot echoes from jumping the cursor!
     var page1Title by remember(story.id) { mutableStateOf(zero.helpTitle) }
@@ -1672,8 +1694,23 @@ private fun HudAndStatsTab(
                 }
             }
         }
+    }
+}
 
-        // 3. Stats Header (Adaptive — never wraps word "Показатель"!)
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatsTab(
+    story: StoryProject,
+    onUpsertStat: (StatDef) -> Unit,
+    onDeleteStat: (String) -> Unit,
+    onFindUsage: (String) -> Unit = {}
+) {
+    var editingStat by remember { mutableStateOf<StatDef?>(null) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         item {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -1716,6 +1753,24 @@ private fun HudAndStatsTab(
             )
         }
 
+        if (story.stats.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Показателей пока нет. Нажмите «Добавить», чтобы создать числовой, текстовый показатель или переключатель (Да/Нет).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
+
         itemsIndexed(story.stats, key = { _, st -> st.id }) { _, st ->
             val color = parseHexColor(st.colorHex)
             val varLabel = "\$${st.effectiveVarName()}"
@@ -1734,40 +1789,54 @@ private fun HudAndStatsTab(
                     .clickable { editingStat = st }
                     .testTag("stat_item_${st.id}")
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(st.name, style = MaterialTheme.typography.titleSmall, color = color)
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = varLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                    Text(
+                        text = st.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = color,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
                         Text(
-                            text = desc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = varLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    IconButton(onClick = { onFindUsage(st.effectiveVarName()) }) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Где используется", tint = MaterialTheme.colorScheme.tertiary)
-                    }
-                    IconButton(onClick = { editingStat = st }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Редактировать показатель", tint = MaterialTheme.colorScheme.primary)
-                    }
-                    IconButton(onClick = { onDeleteStat(st.id) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить показатель", tint = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = desc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { onFindUsage(st.effectiveVarName()) }) {
+                            Icon(Icons.Rounded.Search, contentDescription = "Где используется", tint = MaterialTheme.colorScheme.tertiary)
+                        }
+                        IconButton(onClick = { editingStat = st }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Редактировать показатель", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = { onDeleteStat(st.id) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить показатель", tint = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }

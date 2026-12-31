@@ -290,37 +290,31 @@ fun VariableUsageDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            OutlinedTextField(
+                                value = newNameInput,
+                                onValueChange = { newNameInput = it.take(28) },
+                                label = { Text("Новое имя") },
+                                prefix = { Text("$") },
+                                singleLine = true,
+                                isError = collision != null,
+                                supportingText = if (collision != null) {
+                                    { Text("Занято: $collision") }
+                                } else null,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = {
+                                    onRenameVariable(selectedVar, sanitizedNew)
+                                    selectedVar = sanitizedNew
+                                },
+                                enabled = canRename && collision == null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("rename_variable_button")
                             ) {
-                                OutlinedTextField(
-                                    value = newNameInput,
-                                    onValueChange = { newNameInput = it.take(28) },
-                                    label = { Text("Новое имя") },
-                                    prefix = { Text("$") },
-                                    singleLine = true,
-                                    isError = collision != null,
-                                    supportingText = if (collision != null) {
-                                        { Text("Занято: $collision") }
-                                    } else null,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Button(
-                                    onClick = {
-                                        onRenameVariable(selectedVar, sanitizedNew)
-                                        selectedVar = sanitizedNew
-                                    },
-                                    enabled = canRename && collision == null,
-                                    modifier = Modifier
-                                        .padding(top = 6.dp)
-                                        .testTag("rename_variable_button")
-                                ) {
-                                    Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Заменить", maxLines = 1)
-                                }
+                                Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Заменить", maxLines = 1, softWrap = false)
                             }
                         }
                     }

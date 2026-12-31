@@ -62,6 +62,7 @@ enum class EditorSection(val labelRu: String) {
     SCENES("Сцены"),
     CHARACTERS("Герои"),
     ITEMS("Вещи"),
+    STATS("Показатели"),
     MEDIA("Ресурсы"),
     HUD("Интерфейс")
 }
