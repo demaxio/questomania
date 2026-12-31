@@ -70,9 +70,7 @@ fun ExportProjectDialog(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "Экспорт и выгрузка архива",
-                    style = MaterialTheme.typography.headlineSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    style = MaterialTheme.typography.headlineSmall
                 )
             }
         },
@@ -84,9 +82,7 @@ fun ExportProjectDialog(
                 Text(
                     text = "Проект «${story.title}»",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurface
                 )
 
                 when {
@@ -137,8 +133,7 @@ fun ExportProjectDialog(
                                         text = state.summary.fileName,
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = true
                                     )
                                     Text(
                                         text = "${sizeKb} КБ • Ресурсов: ${state.summary.bundledAssetCount} • Сцен: ${story.scenes.size}",

@@ -33,12 +33,16 @@ class ProjectExporter(
 
     suspend fun exportProjectToZip(story: StoryProject): ExportSummary = withContext(Dispatchers.IO) {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val slug = story.title.lowercase()
-            .replace(Regex("[^a-zа-яё0-9]+"), "_")
-            .trim('_')
+        val cleanTitle = story.title
+            .replace('_', ' ')
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.')
+            .take(80)
+            .trim()
             .ifBlank { "novel" }
-            .take(36)
-        val fileName = "${slug}.qmania.zip"
+        val fileName = "$cleanTitle.qmania.zip"
         val outFile = File(exportDir, fileName)
 
         var assetCount = 0
