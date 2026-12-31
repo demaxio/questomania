@@ -112,11 +112,12 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'userId', 'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
           'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'fontConfig', 'customFonts',
-          'stats', 'characters', 'backgrounds', 'audioTracks', 'scenes', 'createdAt', 'updatedAt'
+          'stats', 'characters', 'items', 'backgrounds', 'audioTracks', 'scenes', 'createdAt', 'updatedAt'
         ]) &&
         (!('zeroScenes' in incoming()) || incoming().zeroScenes is map) &&
         (!('fontConfig' in incoming()) || incoming().fontConfig is map) &&
         (!('customFonts' in incoming()) || (incoming().customFonts is list && incoming().customFonts.size() <= 30)) &&
+        (!('items' in incoming()) || (incoming().items is list && incoming().items.size() <= 80)) &&
         isValidStoryProject(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -127,10 +128,11 @@ service cloud.firestore {
         (!('zeroScenes' in incoming()) || incoming().zeroScenes is map) &&
         (!('fontConfig' in incoming()) || incoming().fontConfig is map) &&
         (!('customFonts' in incoming()) || (incoming().customFonts is list && incoming().customFonts.size() <= 30)) &&
+        (!('items' in incoming()) || (incoming().items is list && incoming().items.size() <= 80)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'author', 'synopsis', 'coverKey', 'startSceneId',
           'sceneCount', 'characterCount', 'hudConfig', 'zeroScenes', 'fontConfig', 'customFonts',
-          'stats', 'characters', 'backgrounds', 'audioTracks', 'scenes', 'updatedAt'
+          'stats', 'characters', 'items', 'backgrounds', 'audioTracks', 'scenes', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(storyId);
@@ -150,10 +152,11 @@ service cloud.firestore {
         ]) &&
         incoming().keys().hasOnly([
           'userId', 'storyId', 'storyTitle', 'slotLabel', 'sceneId',
-          'sceneTitle', 'scenePreview', 'statValues', 'statTextValues', 'visitedSceneIds',
+          'sceneTitle', 'scenePreview', 'statValues', 'statTextValues', 'collectedItemIds', 'visitedSceneIds',
           'autoSave', 'createdAt', 'updatedAt'
         ]) &&
         (!('statTextValues' in incoming()) || (incoming().statTextValues is map && incoming().statTextValues.size() <= 25)) &&
+        (!('collectedItemIds' in incoming()) || (incoming().collectedItemIds is list && incoming().collectedItemIds.size() <= 100)) &&
         isValidCloudSaveSlot(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -163,9 +166,10 @@ service cloud.firestore {
         incoming().storyId == existing().storyId &&
         incoming().createdAt == existing().createdAt &&
         (!('statTextValues' in incoming()) || (incoming().statTextValues is map && incoming().statTextValues.size() <= 25)) &&
+        (!('collectedItemIds' in incoming()) || (incoming().collectedItemIds is list && incoming().collectedItemIds.size() <= 100)) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'storyTitle', 'slotLabel', 'sceneId', 'sceneTitle', 'scenePreview',
-          'statValues', 'statTextValues', 'visitedSceneIds', 'autoSave', 'updatedAt'
+          'statValues', 'statTextValues', 'collectedItemIds', 'visitedSceneIds', 'autoSave', 'updatedAt'
         ]);
 
       allow delete: if isOwner(userId) && isValidId(saveId);

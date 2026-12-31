@@ -34,12 +34,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ValidationSeverity
+import com.example.data.validateProject
 import com.example.ui.viewmodel.ExportUiState
 
 @Composable
@@ -48,9 +57,14 @@ fun ExportProjectDialog(
     onSaveToUri: (android.net.Uri) -> Unit,
     onUploadToDrive: () -> Unit,
     onShare: () -> Unit,
+    onOpenScene: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val story = state.story ?: return
+    val issues = remember(story) { validateProject(story) }
+    val errorCount = issues.count { it.severity == ValidationSeverity.ERROR }
+    val warnCount = issues.count { it.severity == ValidationSeverity.WARNING }
+    var showReport by remember { mutableStateOf(false) }
     val createDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
@@ -146,6 +160,55 @@ fun ExportProjectDialog(
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                errorCount > 0 -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                                warnCount > 0 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    errorCount > 0 -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                    warnCount > 0 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    else -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        errorCount > 0 -> Icons.Rounded.ErrorOutline
+                                        warnCount > 0 -> Icons.Rounded.WarningAmber
+                                        else -> Icons.Rounded.CheckCircle
+                                    },
+                                    contentDescription = null,
+                                    tint = when {
+                                        errorCount > 0 -> MaterialTheme.colorScheme.error
+                                        warnCount > 0 -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.tertiary
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (issues.isEmpty()) "Проверка: ошибок не найдено"
+                                    else "Ошибок: $errorCount • Предупреждений: $warnCount",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { showReport = true }) {
+                                    Text("Отчёт")
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                             modifier = Modifier.fillMaxWidth()
@@ -233,4 +296,12 @@ fun ExportProjectDialog(
             TextButton(onClick = onDismiss) { Text("Закрыть") }
         }
     )
+
+    if (showReport) {
+        ProjectValidationDialog(
+            issues = issues,
+            onOpenScene = onOpenScene,
+            onDismiss = { showReport = false }
+        )
+    }
 }

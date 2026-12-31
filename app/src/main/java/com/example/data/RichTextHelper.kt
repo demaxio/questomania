@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import com.example.model.RichTextSpan
 import com.example.model.StatDef
 import com.example.model.StatType
+import com.example.model.StoryItem
 
 /**
  * 16 standard rich-text colors usable in slide text and speaker names.
@@ -218,17 +219,27 @@ fun interpolateTextWithSpans(
     spans: List<RichTextSpan>,
     stats: List<StatDef>,
     numericValues: Map<String, Int>,
-    textValues: Map<String, String>
+    textValues: Map<String, String>,
+    items: List<StoryItem> = emptyList()
 ): Pair<String, List<RichTextSpan>> {
-    if (!rawText.contains('$') || stats.isEmpty()) return rawText to spans
+    if (!rawText.contains('$') || (stats.isEmpty() && items.isEmpty())) return rawText to spans
     var curText = rawText
     var curSpans = spans
-    stats.sortedByDescending { it.effectiveVarName().length }.forEach { st ->
-        val token = st.effectiveVarName()
-        val displayVal = when (st.statType) {
-            StatType.TEXT -> textValues[st.id] ?: st.initialTextValue
-            StatType.NUMBER -> (numericValues[st.id] ?: st.initialValue).toString()
+    val replacements = buildList {
+        stats.forEach { st ->
+            val token = st.effectiveVarName()
+            val displayVal = when (st.statType) {
+                StatType.TEXT -> textValues[st.id] ?: st.initialTextValue
+                StatType.NUMBER -> (numericValues[st.id] ?: st.initialValue).toString()
+            }
+            add(token to displayVal)
         }
+        items.forEach { item ->
+            add(item.effectiveVarName() to item.name)
+        }
+    }.sortedByDescending { it.first.length }
+
+    replacements.forEach { (token, displayVal) ->
         val patterns = listOf(
             Regex("\\$\\{${Regex.escape(token)}\\}"),
             Regex("\\$${Regex.escape(token)}(?![a-zA-Z0-9_а-яА-ЯёЁ])")
@@ -309,13 +320,82 @@ fun getActiveStyleAtSelection(
     )
 }
 
+private val HYPERLINK_REGEX = Regex("\\[([^\\[\\]|\\n]+)\\|([^\\[\\]\\n]+)]")
+
 /**
- * Builds a Compose [AnnotatedString] with stacked bold, italic, underline, and color spans.
+ * Validates and normalizes a hyperlink URL from [url|label] syntax.
+ * Rejects dangerous schemes like javascript:, file:, content:, data:.
+ */
+fun sanitizeHyperlinkUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return null
+    val lower = trimmed.lowercase()
+    return when {
+        lower.startsWith("https://") || lower.startsWith("http://") ||
+            lower.startsWith("mailto:") || lower.startsWith("tel:") -> trimmed
+        lower.contains(":") -> {
+            // Reject unknown or unsafe schemes
+            val beforeColon = lower.substringBefore(':')
+            if (beforeColon.contains('.')) "https://$trimmed" else null
+        }
+        else -> "https://$trimmed"
+    }
+}
+
+data class ResolvedLinkSpan(
+    val start: Int,
+    val end: Int,
+    val url: String
+)
+
+data class ParsedRichDisplay(
+    val plainText: String,
+    val spans: List<RichTextSpan>,
+    val links: List<ResolvedLinkSpan>
+)
+
+/**
+ * Expands [url|label] tokens into displayable label text while tracking clickable link ranges
+ * and shifting rich-text [spans] so bold/italic/underline/color stay aligned.
+ */
+fun parseHyperlinksForDisplay(
+    rawText: String,
+    spans: List<RichTextSpan>
+): ParsedRichDisplay {
+    if (!rawText.contains('[') || !rawText.contains('|')) {
+        return ParsedRichDisplay(rawText, spans, emptyList())
+    }
+    var curText = rawText
+    var curSpans = spans
+    val links = mutableListOf<ResolvedLinkSpan>()
+    var searchFrom = 0
+    while (searchFrom < curText.length) {
+        val m = HYPERLINK_REGEX.find(curText, searchFrom) ?: break
+        val rawUrl = m.groupValues[1]
+        val label = m.groupValues[2]
+        val safeUrl = sanitizeHyperlinkUrl(rawUrl)
+        val start = m.range.first
+        val nextText = curText.replaceRange(m.range, label)
+        curSpans = adjustSpansForTextEdit(curText, nextText, curSpans)
+        if (safeUrl != null) {
+            links.add(ResolvedLinkSpan(start = start, end = start + label.length, url = safeUrl))
+        }
+        curText = nextText
+        searchFrom = (start + label.length).coerceAtMost(curText.length)
+    }
+    return ParsedRichDisplay(curText, curSpans, links)
+}
+
+/**
+ * Builds a Compose [AnnotatedString] with stacked bold, italic, underline, color spans,
+ * and optional clickable URL annotations.
  */
 fun buildRichAnnotatedString(
     text: String,
     spans: List<RichTextSpan>,
-    visibleLength: Int = text.length
+    visibleLength: Int = text.length,
+    links: List<ResolvedLinkSpan> = emptyList(),
+    linkColor: Color = Color(0xFF5CC8C2)
 ): AnnotatedString {
     val clippedLen = visibleLength.coerceIn(0, text.length)
     val sub = text.substring(0, clippedLen)
@@ -338,18 +418,53 @@ fun buildRichAnnotatedString(
                 )
             }
         }
+        links.forEach { lk ->
+            val s = lk.start.coerceIn(0, clippedLen)
+            val e = lk.end.coerceIn(0, clippedLen)
+            if (s < e) {
+                addStyle(
+                    style = SpanStyle(
+                        color = linkColor,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    start = s,
+                    end = e
+                )
+                addStringAnnotation(
+                    tag = "URL",
+                    annotation = lk.url,
+                    start = s,
+                    end = e
+                )
+            }
+        }
     }
 }
 
 /**
- * VisualTransformation so users immediately see bold, italic, underline, and colors
- * directly inside the SceneEditor OutlinedTextField as they format!
+ * VisualTransformation so users immediately see bold, italic, underline, colors,
+ * and highlighted [url|label] syntax directly inside the SceneEditor OutlinedTextField!
  */
 class RichTextVisualTransformation(
-    private val spans: List<RichTextSpan>
+    private val spans: List<RichTextSpan>,
+    private val linkColor: Color = Color(0xFF5CC8C2)
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val styled = buildRichAnnotatedString(text.text, spans, text.text.length)
+        val raw = text.text
+        val styled = buildAnnotatedString {
+            append(buildRichAnnotatedString(raw, spans, raw.length))
+            HYPERLINK_REGEX.findAll(raw).forEach { m ->
+                addStyle(
+                    style = SpanStyle(
+                        color = linkColor,
+                        textDecoration = TextDecoration.Underline
+                    ),
+                    start = m.range.first,
+                    end = m.range.last + 1
+                )
+            }
+        }
         return TransformedText(styled, OffsetMapping.Identity)
     }
 }

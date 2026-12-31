@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -7,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -66,28 +70,43 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import com.example.data.MediaStoreManager
 import com.example.data.buildRichAnnotatedString
+import com.example.data.evaluateChoiceCondition
 import com.example.data.interpolateTextWithSpans
 import com.example.data.interpolateVariables
+import com.example.data.parseHyperlinksForDisplay
 import com.example.model.AssetKind
 import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
 import com.example.model.CloudSaveSlot
 import com.example.model.DialogueChoice
+import com.example.model.RichTextSpan
+import com.example.model.SlideEffect
+import com.example.model.SlideInputMode
 import com.example.model.SpeakerNameMode
 import com.example.model.StatType
 import com.example.model.StoryProject
@@ -109,6 +128,7 @@ fun PlayerScreen(
     mediaStore: MediaStoreManager,
     onAdvanceNext: () -> Unit,
     onChoose: (DialogueChoice) -> Unit,
+    onSubmitInput: (String) -> Unit = {},
     onToggleMute: () -> Unit,
     onSaveSlot: (String) -> Unit,
     onLoadSave: (CloudSaveSlot) -> Unit,
@@ -161,8 +181,9 @@ fun PlayerScreen(
         ZeroInfoSubScene(
             story = story,
             mediaStore = mediaStore,
-            title = story.zeroScenes.helpTitle.ifBlank { "Помощь" },
+            title = story.zeroScenes.helpTitle.ifBlank { "Страница 1" },
             body = story.zeroScenes.helpText,
+            bodySpans = story.zeroScenes.helpTextSpans,
             titleFont = menuTitleFont,
             bodyFont = menuDescFont,
             buttonFont = menuItemsFont,
@@ -174,8 +195,9 @@ fun PlayerScreen(
         ZeroInfoSubScene(
             story = story,
             mediaStore = mediaStore,
-            title = story.zeroScenes.authorsTitle.ifBlank { "Авторы" },
+            title = story.zeroScenes.authorsTitle.ifBlank { "Страница 2" },
             body = story.zeroScenes.authorsText,
+            bodySpans = story.zeroScenes.authorsTextSpans,
             titleFont = menuTitleFont,
             bodyFont = menuDescFont,
             buttonFont = menuItemsFont,
@@ -209,18 +231,33 @@ fun PlayerScreen(
         fontFamilyForId(activeSlideFontId)
     }
 
-    // Interpolate $varName tokens while preserving rich-text spans
-    val (fullText, resolvedSpans) = remember(
+    val context = LocalContext.current
+    val linkColor = MaterialTheme.colorScheme.tertiary
+
+    // Interpolate $varName tokens (stats + items) and parse [url|label] hyperlinks
+    val parsedDisplay = remember(
         scene.id,
         scene.text,
         scene.textSpans,
         playback.statValues,
         playback.statTextValues,
-        story.stats
+        story.stats,
+        story.items
     ) {
-        interpolateTextWithSpans(scene.text, scene.textSpans, story.stats, playback.statValues, playback.statTextValues)
+        val (interpolated, spans) = interpolateTextWithSpans(
+            rawText = scene.text,
+            spans = scene.textSpans,
+            stats = story.stats,
+            numericValues = playback.statValues,
+            textValues = playback.statTextValues,
+            items = story.items
+        )
+        parseHyperlinksForDisplay(interpolated, spans)
     }
+    val fullText = parsedDisplay.plainText
     var revealedChars by remember(scene.id, fullText) { mutableIntStateOf(0) }
+    var userInputText by remember(scene.id) { mutableStateOf("") }
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     val speedMs = story.hudConfig.typewriterSpeed
 
     LaunchedEffect(scene.id, fullText, speedMs) {
@@ -236,13 +273,68 @@ fun PlayerScreen(
     }
 
     val isTypingComplete = revealedChars >= fullText.length
-    val visibleAnnotatedText = remember(fullText, resolvedSpans, revealedChars) {
-        buildRichAnnotatedString(fullText, resolvedSpans, revealedChars)
+    val hasInputMode = scene.inputConfig.mode != SlideInputMode.NONE
+    val visibleAnnotatedText = remember(parsedDisplay, revealedChars, linkColor) {
+        buildRichAnnotatedString(
+            text = parsedDisplay.plainText,
+            spans = parsedDisplay.spans,
+            visibleLength = revealedChars,
+            links = parsedDisplay.links,
+            linkColor = linkColor
+        )
+    }
+
+    val visibleChoices = remember(
+        scene.id,
+        scene.choices,
+        playback.statValues,
+        playback.statTextValues,
+        playback.collectedItemIds,
+        story.stats,
+        story.items
+    ) {
+        scene.choices.filter { ch ->
+            evaluateChoiceCondition(
+                condition = ch.condition,
+                story = story,
+                statValues = playback.statValues,
+                statTextValues = playback.statTextValues,
+                collectedItemIds = playback.collectedItemIds
+            )
+        }
+    }
+
+    val handleStageTap: () -> Unit = {
+        if (!isTypingComplete) {
+            revealedChars = fullText.length
+        } else if (visibleChoices.isEmpty() && !hasInputMode && scene.nextSceneId.isNotBlank()) {
+            onAdvanceNext()
+        }
     }
 
     var showSaveDialog by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
+    var showInventoryDialog by remember { mutableStateOf(false) }
     var showHudQuick by remember { mutableStateOf(true) }
+
+    val shakeOffset = remember { Animatable(0f) }
+    val flashAlpha = remember { Animatable(0f) }
+    LaunchedEffect(scene.id, playback.visitedSceneIds.size, scene.slideEffect) {
+        shakeOffset.snapTo(0f)
+        flashAlpha.snapTo(0f)
+        when (scene.slideEffect) {
+            SlideEffect.SHAKE -> {
+                listOf(-14f, 14f, -10f, 10f, -6f, 6f, -3f, 0f).forEach { target ->
+                    shakeOffset.animateTo(target, tween(42))
+                }
+            }
+            SlideEffect.FLASH -> {
+                flashAlpha.snapTo(0.88f)
+                flashAlpha.animateTo(0f, tween(600))
+            }
+            else -> Unit
+        }
+    }
 
     val multipleOnStage = scene.charactersOnStage.size >= 2
     val anyExplicitActive = scene.charactersOnStage.any { it.activeSpeaker || (scene.speakerId.isNotBlank() && it.characterId == scene.speakerId) }
@@ -251,22 +343,19 @@ fun PlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (!isTypingComplete) {
-                    revealedChars = fullText.length
-                } else if (scene.choices.isEmpty() && scene.nextSceneId.isNotBlank()) {
-                    onAdvanceNext()
-                }
-            }
+                indication = null,
+                onClick = handleStageTap
+            )
     ) {
-        // 1. Animated Background Layer
+        // 1. Animated Background Layer (respects FILL vs FIT_WIDTH)
         AnimatedStageBackground(
             assetKey = bgAssetKey,
             sceneId = scene.id,
             animation = scene.backgroundAnim,
+            fitMode = scene.backgroundFitMode,
             mediaStore = mediaStore,
             modifier = Modifier.fillMaxSize()
         )
@@ -326,6 +415,58 @@ fun PlayerScreen(
                         .zIndex(if (isActive) 2f else 1f)
                 )
             }
+
+            // Stage Items layer
+            scene.itemsOnStage.forEach { placement ->
+                val item = story.items.firstOrNull { it.id == placement.itemId } ?: return@forEach
+                if (item.imageKey.isBlank()) return@forEach
+                val alignment = when (placement.position) {
+                    CharacterPosition.LEFT -> Alignment.CenterStart
+                    CharacterPosition.CENTER -> Alignment.Center
+                    CharacterPosition.RIGHT -> Alignment.CenterEnd
+                }
+                AnimatedCharacterSprite(
+                    imageItem = item.toCharacterImageItem(),
+                    characterName = item.name,
+                    accentHex = "#F4B860",
+                    sceneId = scene.id,
+                    animation = placement.animation,
+                    isActive = true,
+                    dimOthers = false,
+                    mediaStore = mediaStore,
+                    assetKind = AssetKind.ITEM,
+                    modifier = Modifier
+                        .align(alignment)
+                        .fillMaxWidth(0.52f)
+                        .fillMaxHeight(0.46f)
+                        .padding(horizontal = 12.dp)
+                        .zIndex(4f)
+                )
+            }
+        }
+
+        // Slide visual effect overlay (Dim / Day / Night / Flash)
+        val effectTintColor = when (scene.slideEffect) {
+            SlideEffect.DIM -> Color.Black.copy(alpha = 0.42f)
+            SlideEffect.DAY_TINT -> Color(0x28FFE49B)
+            SlideEffect.NIGHT_TINT -> Color(0x5212224A)
+            else -> Color.Transparent
+        }
+        if (effectTintColor != Color.Transparent) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(effectTintColor)
+                    .zIndex(6f)
+            )
+        }
+        if (flashAlpha.value > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = flashAlpha.value))
+                    .zIndex(8f)
+            )
         }
 
         // 3. Top HUD Bar (Optional Stats, Health, Audio, Cloud Save, Edit)
@@ -382,6 +523,36 @@ fun PlayerScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (story.items.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showInventoryDialog = true },
+                                modifier = Modifier.testTag("player_inventory_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Inventory2,
+                                        contentDescription = "Вещи (${playback.collectedItemIds.size})",
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                    if (playback.collectedItemIds.isNotEmpty()) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(start = 12.dp, bottom = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = playback.collectedItemIds.size.toString(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         IconButton(
                             onClick = onToggleMute,
                             modifier = Modifier.testTag("player_mute_button")
@@ -527,10 +698,10 @@ fun PlayerScreen(
                 .zIndex(10f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Branching Choices (shown once typing finishes or user tapped)
-            if (isTypingComplete && scene.choices.isNotEmpty()) {
+            // Branching Choices (filtered by ChoiceCondition)
+            if (isTypingComplete && visibleChoices.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    scene.choices.forEach { choice ->
+                    visibleChoices.forEach { choice ->
                         val hasValidTarget = choice.targetSceneId.isNotBlank() &&
                             story.scenes.any { it.id == choice.targetSceneId }
                         Surface(
@@ -548,7 +719,7 @@ fun PlayerScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    val choiceLabel = interpolateVariables(choice.text, story.stats, playback.statValues, playback.statTextValues)
+                                    val choiceLabel = interpolateVariables(choice.text, story.stats, playback.statValues, playback.statTextValues, story.items)
                                     Text(
                                         text = choiceLabel,
                                         style = MaterialTheme.typography.titleSmall,
@@ -557,7 +728,7 @@ fun PlayerScreen(
                                     if (choice.badgeText.isNotBlank()) {
                                         Spacer(Modifier.height(2.dp))
                                         Text(
-                                            text = interpolateVariables(choice.badgeText, story.stats, playback.statValues, playback.statTextValues),
+                                            text = interpolateVariables(choice.badgeText, story.stats, playback.statValues, playback.statTextValues, story.items),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.tertiary
                                         )
@@ -570,6 +741,52 @@ fun PlayerScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Interactive Slide Input (Assign or Compare Variable)
+            if (isTypingComplete && hasInputMode) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = userInputText,
+                            onValueChange = { userInputText = it.take(120) },
+                            placeholder = {
+                                Text(scene.inputConfig.prompt.ifBlank { "Введите ответ…" })
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (scene.inputConfig.numericOnly) KeyboardType.Number else KeyboardType.Text
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("player_slide_input_field")
+                        )
+                        Button(
+                            onClick = { onSubmitInput(userInputText) },
+                            enabled = userInputText.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("player_slide_input_submit")
+                        ) {
+                            Text(
+                                text = scene.inputConfig.buttonText.ifBlank { "Отправить" },
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -610,7 +827,29 @@ fun PlayerScreen(
                             text = visibleAnnotatedText,
                             style = if (slideFont != null) baseDialogueStyle.copy(fontFamily = slideFont) else baseDialogueStyle,
                             color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.fillMaxWidth()
+                            onTextLayout = { textLayoutResult = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(visibleAnnotatedText, isTypingComplete, hasInputMode) {
+                                    detectTapGestures { pos ->
+                                        val layout = textLayoutResult
+                                        if (layout != null) {
+                                            val offset = layout.getOffsetForPosition(pos)
+                                            val link = visibleAnnotatedText
+                                                .getStringAnnotations("URL", offset, offset)
+                                                .firstOrNull()
+                                            if (link != null) {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(link.item))
+                                                    )
+                                                }
+                                                return@detectTapGestures
+                                            }
+                                        }
+                                        handleStageTap()
+                                    }
+                                }
                         )
                         Spacer(Modifier.height(10.dp))
                         Row(
@@ -638,7 +877,14 @@ fun PlayerScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                scene.choices.isNotEmpty() -> {
+                                hasInputMode -> {
+                                    Text(
+                                        text = "Введите ответ выше",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                visibleChoices.isNotEmpty() -> {
                                     Text(
                                         text = "Выберите действие",
                                         style = MaterialTheme.typography.labelSmall,
@@ -735,6 +981,105 @@ fun PlayerScreen(
             onDismiss = { showLogDialog = false }
         )
     }
+
+    if (showInventoryDialog) {
+        PlayerInventoryDialog(
+            story = story,
+            collectedItemIds = playback.collectedItemIds,
+            mediaStore = mediaStore,
+            onDismiss = { showInventoryDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun PlayerInventoryDialog(
+    story: StoryProject,
+    collectedItemIds: Set<String>,
+    mediaStore: MediaStoreManager,
+    onDismiss: () -> Unit
+) {
+    val owned = remember(story.items, collectedItemIds) {
+        story.items.filter { it.id in collectedItemIds }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                Text("Вещи (${owned.size})", style = MaterialTheme.typography.headlineSmall)
+            }
+        },
+        text = {
+            if (owned.isEmpty()) {
+                Text(
+                    text = "Инвентарь пока пуст. Находите предметы по ходу истории!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.height(300.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(owned, key = { it.id }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (item.imageKey.isNotBlank()) {
+                                        StoryImage(
+                                            assetKey = item.imageKey,
+                                            kind = AssetKind.ITEM,
+                                            mediaStore = mediaStore,
+                                            contentDescription = item.name,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(item.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                                    Text(
+                                        text = "\$${item.effectiveVarName()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (item.description.isNotBlank()) {
+                                        Text(
+                                            text = item.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
 }
 
 @Composable
@@ -1024,7 +1369,7 @@ private fun ZeroMenuOverlay(
                     ) {
                         Icon(Icons.Rounded.HelpOutline, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(cfg.helpTitle.ifBlank { "Помощь" }, style = itemLabelStyle)
+                        Text(cfg.helpTitle.ifBlank { "Страница 1" }, style = itemLabelStyle)
                     }
                 }
                 if (cfg.authorsEnabled) {
@@ -1038,7 +1383,7 @@ private fun ZeroMenuOverlay(
                     ) {
                         Icon(Icons.Rounded.Info, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(cfg.authorsTitle.ifBlank { "Авторы" }, style = itemLabelStyle)
+                        Text(cfg.authorsTitle.ifBlank { "Страница 2" }, style = itemLabelStyle)
                     }
                 }
             }
@@ -1073,6 +1418,7 @@ private fun ZeroInfoSubScene(
     mediaStore: MediaStoreManager,
     title: String,
     body: String,
+    bodySpans: List<RichTextSpan>,
     titleFont: FontFamily?,
     bodyFont: FontFamily?,
     buttonFont: FontFamily?,
@@ -1080,6 +1426,30 @@ private fun ZeroInfoSubScene(
 ) {
     val cfg = story.zeroScenes
     val useBlurredBg = cfg.bgStyle == ZeroBgStyle.BLURRED_MENU
+    val context = LocalContext.current
+    val linkColor = MaterialTheme.colorScheme.tertiary
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    val annotatedBody = remember(body, bodySpans, story.stats, story.items, linkColor) {
+        val raw = body.ifBlank { "Текст пока не добавлен." }
+        val initNums = story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue }
+        val initTexts = story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue }
+        val (interpolated, spans) = interpolateTextWithSpans(
+            rawText = raw,
+            spans = if (body.isBlank()) emptyList() else bodySpans,
+            stats = story.stats,
+            numericValues = initNums,
+            textValues = initTexts,
+            items = story.items
+        )
+        val parsed = parseHyperlinksForDisplay(interpolated, spans)
+        buildRichAnnotatedString(
+            text = parsed.plainText,
+            spans = parsed.spans,
+            links = parsed.links,
+            linkColor = linkColor
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -1121,6 +1491,28 @@ private fun ZeroInfoSubScene(
             val bodyStyle = MaterialTheme.typography.bodyLarge.let {
                 if (bodyFont != null) it.copy(fontFamily = bodyFont) else it
             }
+            val bodyTextNode: @Composable (Color) -> Unit = { textColor ->
+                Text(
+                    text = annotatedBody,
+                    style = bodyStyle,
+                    color = textColor,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(annotatedBody) {
+                            detectTapGestures { pos ->
+                                val layout = textLayoutResult ?: return@detectTapGestures
+                                val offset = layout.getOffsetForPosition(pos)
+                                val link = annotatedBody.getStringAnnotations("URL", offset, offset).firstOrNull()
+                                if (link != null) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.item)))
+                                    }
+                                }
+                            }
+                        }
+                )
+            }
             if (cfg.showFrames) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -1135,11 +1527,7 @@ private fun ZeroInfoSubScene(
                             .verticalScroll(rememberScrollState())
                             .padding(20.dp)
                     ) {
-                        Text(
-                            text = body.ifBlank { "Текст пока не добавлен." },
-                            style = bodyStyle,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        bodyTextNode(MaterialTheme.colorScheme.onSurface)
                     }
                 }
             } else {
@@ -1150,11 +1538,7 @@ private fun ZeroInfoSubScene(
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 8.dp)
                 ) {
-                    Text(
-                        text = body.ifBlank { "Текст пока не добавлен." },
-                        style = bodyStyle,
-                        color = if (useBlurredBg) Color.White else MaterialTheme.colorScheme.onSurface
-                    )
+                    bodyTextNode(if (useBlurredBg) Color.White else MaterialTheme.colorScheme.onSurface)
                 }
             }
             Spacer(Modifier.height(16.dp))

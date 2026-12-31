@@ -157,6 +157,15 @@ class ProjectExporter(
                 }
             }
 
+            // 6b. Item images
+            story.items.forEach { item ->
+                if (item.imageKey.isNotBlank() && addedKeys.add(item.imageKey)) {
+                    if (addImageAsset(zos, item.imageKey, AssetKind.ITEM, "assets/items/${item.id}")) {
+                        bundledAssets++
+                    }
+                }
+            }
+
             // 7. Audio tracks
             story.audioTracks.forEach { tr ->
                 val audioFile = mediaStore.resolveAudioFile(tr.assetKey)
@@ -234,9 +243,33 @@ class ProjectExporter(
             put("helpEnabled", s.zeroScenes.helpEnabled)
             put("helpTitle", s.zeroScenes.helpTitle)
             put("helpText", s.zeroScenes.helpText)
+            put("helpTextSpans", JSONArray().apply {
+                s.zeroScenes.helpTextSpans.forEach { sp ->
+                    put(JSONObject().apply {
+                        put("start", sp.start)
+                        put("end", sp.end)
+                        put("bold", sp.bold)
+                        put("italic", sp.italic)
+                        put("underline", sp.underline)
+                        put("colorHex", sp.colorHex)
+                    })
+                }
+            })
             put("authorsEnabled", s.zeroScenes.authorsEnabled)
             put("authorsTitle", s.zeroScenes.authorsTitle)
             put("authorsText", s.zeroScenes.authorsText)
+            put("authorsTextSpans", JSONArray().apply {
+                s.zeroScenes.authorsTextSpans.forEach { sp ->
+                    put(JSONObject().apply {
+                        put("start", sp.start)
+                        put("end", sp.end)
+                        put("bold", sp.bold)
+                        put("italic", sp.italic)
+                        put("underline", sp.underline)
+                        put("colorHex", sp.colorHex)
+                    })
+                }
+            })
         })
         put("fontConfig", JSONObject().apply {
             put("menuTitleFontId", s.fontConfig.menuTitleFontId)
@@ -294,6 +327,23 @@ class ProjectExporter(
                 })
             }
         })
+        put("items", JSONArray().apply {
+            s.items.forEach { item ->
+                put(JSONObject().apply {
+                    put("id", item.id)
+                    put("name", item.name)
+                    put("description", item.description)
+                    put("varName", item.effectiveVarName())
+                    put("imageKey", item.imageKey)
+                    put("fitMode", item.fitMode.name)
+                    put("cropPreset", item.cropPreset.name)
+                    put("cropZoom", item.cropZoom.toDouble())
+                    put("cropOffsetX", item.cropOffsetX.toDouble())
+                    put("cropOffsetY", item.cropOffsetY.toDouble())
+                    put("fadeBottom", item.fadeBottom)
+                })
+            }
+        })
         put("backgrounds", JSONArray().apply {
             s.backgrounds.forEach { b ->
                 put(JSONObject().apply {
@@ -337,7 +387,10 @@ class ProjectExporter(
                     })
                     put("slideFontId", sc.slideFontId)
                     put("backgroundId", sc.backgroundId)
+                    put("backgroundFitMode", sc.backgroundFitMode.name)
                     put("backgroundAnim", sc.backgroundAnim.name)
+                    put("slideEffect", sc.slideEffect.name)
+                    put("soundEffect", sc.soundEffect.name)
                     put("musicId", sc.musicId)
                     put("musicPlayMode", sc.musicPlayMode.name)
                     put("onceMusicId", sc.onceMusicId)
@@ -356,6 +409,29 @@ class ProjectExporter(
                             })
                         }
                     })
+                    put("itemsOnStage", JSONArray().apply {
+                        sc.itemsOnStage.forEach { si ->
+                            put(JSONObject().apply {
+                                put("itemId", si.itemId)
+                                put("position", si.position.name)
+                                put("animation", si.animation.name)
+                            })
+                        }
+                    })
+                    put("grantItemIds", JSONArray(sc.grantItemIds))
+                    put("removeItemIds", JSONArray(sc.removeItemIds))
+                    put("inputConfig", JSONObject().apply {
+                        put("mode", sc.inputConfig.mode.name)
+                        put("prompt", sc.inputConfig.prompt)
+                        put("buttonText", sc.inputConfig.buttonText)
+                        put("targetVarName", sc.inputConfig.targetVarName)
+                        put("numericOnly", sc.inputConfig.numericOnly)
+                        put("nextSceneId", sc.inputConfig.nextSceneId)
+                        put("onEqualSceneId", sc.inputConfig.onEqualSceneId)
+                        put("onGreaterSceneId", sc.inputConfig.onGreaterSceneId)
+                        put("onLessSceneId", sc.inputConfig.onLessSceneId)
+                        put("onOtherSceneId", sc.inputConfig.onOtherSceneId)
+                    })
                     put("choices", JSONArray().apply {
                         sc.choices.forEach { ch ->
                             put(JSONObject().apply {
@@ -365,6 +441,13 @@ class ProjectExporter(
                                 put("badgeText", ch.badgeText)
                                 put("statEffects", JSONObject(ch.statEffects))
                                 put("statSetValues", JSONObject(ch.statSetValues))
+                                put("condition", JSONObject().apply {
+                                    put("type", ch.condition.type.name)
+                                    put("targetVar", ch.condition.targetVar)
+                                    put("value", ch.condition.value)
+                                })
+                                put("grantItemIds", JSONArray(ch.grantItemIds))
+                                put("removeItemIds", JSONArray(ch.removeItemIds))
                             })
                         }
                     })

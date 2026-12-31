@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.data.matchesSceneQuery
 import com.example.model.SceneNode
+import com.example.model.SlideInputMode
 import com.example.model.StoryProject
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -191,6 +192,20 @@ fun MindmapScreen(
                     val fromPos = positions[scene.id] ?: return@forEach
                     val start = Offset(fromPos.x + nodeWidthPx, fromPos.y + nodeHeightPx * 0.5f)
 
+                    val cfg = scene.inputConfig
+                    val inputTargets = buildList {
+                        when (cfg.mode) {
+                            SlideInputMode.ASSIGN_VARIABLE -> if (cfg.nextSceneId.isNotBlank()) add(cfg.nextSceneId)
+                            SlideInputMode.COMPARE_VARIABLE -> {
+                                if (cfg.onEqualSceneId.isNotBlank()) add(cfg.onEqualSceneId)
+                                if (cfg.onGreaterSceneId.isNotBlank()) add(cfg.onGreaterSceneId)
+                                if (cfg.onLessSceneId.isNotBlank()) add(cfg.onLessSceneId)
+                                if (cfg.onOtherSceneId.isNotBlank()) add(cfg.onOtherSceneId)
+                            }
+                            SlideInputMode.NONE -> Unit
+                        }
+                    }
+
                     if (scene.choices.isNotEmpty()) {
                         scene.choices.forEachIndexed { idx, choice ->
                             val toPos = positions[choice.targetSceneId] ?: return@forEachIndexed
@@ -198,7 +213,14 @@ fun MindmapScreen(
                             val edgeColor = if (idx % 2 == 0) tealLine else coralLine
                             drawBezierArrow(start, end, edgeColor)
                         }
-                    } else if (scene.nextSceneId.isNotBlank()) {
+                    }
+                    if (inputTargets.isNotEmpty()) {
+                        inputTargets.distinct().forEachIndexed { idx, tid ->
+                            val toPos = positions[tid] ?: return@forEachIndexed
+                            val end = Offset(toPos.x, toPos.y + nodeHeightPx * 0.5f)
+                            drawBezierArrow(start, end, if (idx % 2 == 0) amberLine else tealLine)
+                        }
+                    } else if (scene.choices.isEmpty() && scene.nextSceneId.isNotBlank()) {
                         val toPos = positions[scene.nextSceneId] ?: return@forEach
                         val end = Offset(toPos.x, toPos.y + nodeHeightPx * 0.5f)
                         drawBezierArrow(start, end, amberLine)
@@ -210,7 +232,16 @@ fun MindmapScreen(
             story.scenes.forEach { scene ->
                 val nodePos = positions[scene.id] ?: Offset.Zero
                 val isStart = story.startSceneId == scene.id
-                val isEnding = scene.choices.isEmpty() && scene.nextSceneId.isBlank()
+                val hasInputTarget = when (scene.inputConfig.mode) {
+                    SlideInputMode.ASSIGN_VARIABLE -> scene.inputConfig.nextSceneId.isNotBlank()
+                    SlideInputMode.COMPARE_VARIABLE ->
+                        scene.inputConfig.onEqualSceneId.isNotBlank() ||
+                            scene.inputConfig.onGreaterSceneId.isNotBlank() ||
+                            scene.inputConfig.onLessSceneId.isNotBlank() ||
+                            scene.inputConfig.onOtherSceneId.isNotBlank()
+                    SlideInputMode.NONE -> false
+                }
+                val isEnding = scene.choices.isEmpty() && scene.nextSceneId.isBlank() && !hasInputTarget
                 val speaker = story.characters.firstOrNull { it.id == scene.speakerId }
                 val isMatched = searchQuery.isNotBlank() && scene.id in matchedIds
                 val isDimmed = searchQuery.isNotBlank() && !isMatched
@@ -542,6 +573,8 @@ private fun MindmapSceneNode(
             Text(
                 text = when {
                     isEnding -> "Финал • ${speakerName ?: "Автор"}"
+                    scene.inputConfig.mode == SlideInputMode.COMPARE_VARIABLE -> "Ввод (сравнение) • ${speakerName ?: "Автор"}"
+                    scene.inputConfig.mode == SlideInputMode.ASSIGN_VARIABLE -> "Ввод в переменную • ${speakerName ?: "Автор"}"
                     scene.choices.isNotEmpty() -> "${scene.choices.size} выбора • ${speakerName ?: "Автор"}"
                     else -> speakerName ?: "Текст автора"
                 },
@@ -612,7 +645,17 @@ private fun computeBfsLayout(
         val sc = scenesById[id] ?: continue
         val targets = buildList {
             if (sc.choices.isNotEmpty()) addAll(sc.choices.map { it.targetSceneId })
-            else if (sc.nextSceneId.isNotBlank()) add(sc.nextSceneId)
+            when (sc.inputConfig.mode) {
+                SlideInputMode.ASSIGN_VARIABLE -> if (sc.inputConfig.nextSceneId.isNotBlank()) add(sc.inputConfig.nextSceneId)
+                SlideInputMode.COMPARE_VARIABLE -> {
+                    add(sc.inputConfig.onEqualSceneId)
+                    add(sc.inputConfig.onGreaterSceneId)
+                    add(sc.inputConfig.onLessSceneId)
+                    add(sc.inputConfig.onOtherSceneId)
+                }
+                SlideInputMode.NONE -> Unit
+            }
+            if (isEmpty() && sc.nextSceneId.isNotBlank()) add(sc.nextSceneId)
         }
         targets.forEach { tid ->
             if (tid.isNotBlank() && scenesById.containsKey(tid) && !depths.containsKey(tid)) {

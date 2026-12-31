@@ -28,6 +28,7 @@ class MediaStoreManager(private val context: Context) {
     private val mediaRoot = File(context.filesDir, "media").apply { mkdirs() }
     private val bgDir = File(mediaRoot, "backgrounds").apply { mkdirs() }
     private val charDir = File(mediaRoot, "characters").apply { mkdirs() }
+    private val itemDir = File(mediaRoot, "items").apply { mkdirs() }
     private val audioDir = File(mediaRoot, "audio").apply { mkdirs() }
     private val fontDir = File(mediaRoot, "fonts").apply { mkdirs() }
 
@@ -36,6 +37,7 @@ class MediaStoreManager(private val context: Context) {
     private fun dirFor(kind: AssetKind): File = when (kind) {
         AssetKind.BACKGROUND -> bgDir
         AssetKind.CHARACTER -> charDir
+        AssetKind.ITEM -> itemDir
         AssetKind.AUDIO -> audioDir
         AssetKind.FONT -> fontDir
     }
@@ -45,6 +47,7 @@ class MediaStoreManager(private val context: Context) {
             val displayName = queryDisplayName(uri) ?: when (kind) {
                 AssetKind.BACKGROUND -> "Фон_${System.currentTimeMillis() % 10000}"
                 AssetKind.CHARACTER -> "Персонаж_${System.currentTimeMillis() % 10000}"
+                AssetKind.ITEM -> "Вещь_${System.currentTimeMillis() % 10000}"
                 AssetKind.AUDIO -> "Мелодия_${System.currentTimeMillis() % 10000}"
                 AssetKind.FONT -> "Шрифт_${System.currentTimeMillis() % 10000}"
             }

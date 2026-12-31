@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +96,11 @@ fun CharacterGalleryScreen(
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) onAddImageFromUri(uri)
+    }
+    val explorerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) onAddImageFromUri(uri)
     }
@@ -165,6 +171,15 @@ fun CharacterGalleryScreen(
                     )
                 }
                 IconButton(
+                    onClick = { explorerPicker.launch(arrayOf("image/*")) }
+                ) {
+                    Icon(
+                        Icons.Rounded.FolderOpen,
+                        contentDescription = "Открыть через проводник",
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                IconButton(
                     onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 ) {
                     Icon(
@@ -221,6 +236,15 @@ fun CharacterGalleryScreen(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
+                    IconButton(
+                        onClick = { explorerPicker.launch(arrayOf("image/*")) }
+                    ) {
+                        Icon(
+                            Icons.Rounded.FolderOpen,
+                            contentDescription = "Выбрать в проводнике",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Button(
                         onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         shape = RoundedCornerShape(14.dp)

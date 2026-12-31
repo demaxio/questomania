@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -98,6 +99,14 @@ fun LibraryScreen(
 
     val coverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val target = editingMetaStory
+        if (uri != null && target != null) {
+            onUploadProjectCover(target.id, uri)
+        }
+    }
+    val coverExplorerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         val target = editingMetaStory
         if (uri != null && target != null) {
@@ -354,6 +363,9 @@ fun LibraryScreen(
             mediaStore = mediaStore,
             onPickCover = {
                 coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onPickCoverExplorer = {
+                coverExplorerPicker.launch(arrayOf("image/*"))
             },
             onDismiss = { editingMetaStory = null },
             onSave = { title, author, synopsis ->
@@ -723,6 +735,7 @@ private fun EditProjectDialog(
     story: StoryProject,
     mediaStore: MediaStoreManager,
     onPickCover: () -> Unit,
+    onPickCoverExplorer: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (title: String, author: String, synopsis: String) -> Unit
 ) {
@@ -769,14 +782,26 @@ private fun EditProjectDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FilledTonalButton(
-                            onClick = onPickCover,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.testTag("edit_project_cover_button")
-                        ) {
-                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Загрузить", maxLines = 1)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            FilledTonalButton(
+                                onClick = onPickCover,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("edit_project_cover_button")
+                            ) {
+                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Загрузить", maxLines = 1)
+                            }
+                            IconButton(
+                                onClick = onPickCoverExplorer,
+                                modifier = Modifier.testTag("edit_project_cover_explorer_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.FolderOpen,
+                                    contentDescription = "Выбрать в проводнике",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }

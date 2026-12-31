@@ -38,13 +38,20 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatClear
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -65,6 +72,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,9 +91,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.sp
 import com.example.data.MediaStoreManager
+import com.example.data.RICH_TEXT_COLORS
+import com.example.data.RichTextVisualTransformation
+import com.example.data.adjustSpansForTextEdit
+import com.example.data.applyStyleToRange
+import com.example.data.clearStylesInRange
+import com.example.data.findDuplicateVarOwner
 import com.example.data.formatAspectRatioInfo
+import com.example.data.getActiveStyleAtSelection
 import com.example.data.matchesSceneQuery
+import com.example.data.normalizeVarToken
+import com.example.data.validateProject
 import com.example.model.AssetKind
 import com.example.model.CharacterDef
 import com.example.model.CharacterImageItem
@@ -93,14 +114,17 @@ import com.example.model.FontConfig
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
+import com.example.model.RichTextSpan
 import com.example.model.StatDef
 import com.example.model.StatType
+import com.example.model.StoryItem
 import com.example.model.StoryProject
 import com.example.model.ZeroBgStyle
 import com.example.model.ZeroScenesConfig
 import com.example.ui.components.StoryImage
 import com.example.ui.components.parseHexColor
 import com.example.ui.viewmodel.EditorSection
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val ACCENT_SWATCHES = listOf("#F4B860", "#E07A70", "#5CC8C2", "#A78BFA", "#66D19E")
@@ -116,14 +140,18 @@ fun EditorScreen(
     onExportStory: (StoryProject) -> Unit,
     onAddScene: () -> Unit,
     onEditScene: (String) -> Unit,
+    onDuplicateScene: (String) -> Unit = {},
     onReorderScenes: (Int, Int) -> Unit = { _, _ -> },
     onSetStartScene: (String) -> Unit,
     onOpenMindmap: () -> Unit,
     onUpsertCharacter: (CharacterDef) -> Unit,
     onDeleteCharacter: (String) -> Unit,
     onOpenCharacterGallery: (String) -> Unit = {},
+    onUpsertItem: (StoryItem) -> Unit = {},
+    onDeleteItem: (String) -> Unit = {},
     onUpsertStat: (StatDef) -> Unit,
     onDeleteStat: (String) -> Unit,
+    onRenameVariable: (String, String) -> Unit = { _, _ -> },
     onUpdateHudConfig: (HudConfig) -> Unit,
     onUpdateZeroScenes: (ZeroScenesConfig) -> Unit = {},
     onUpdateFontConfig: (FontConfig) -> Unit = {},
@@ -148,6 +176,41 @@ fun EditorScreen(
 
     var targetCharIdForPhoto by remember { mutableStateOf<String?>(null) }
     var croppingBg by remember { mutableStateOf<MediaAsset?>(null) }
+    var croppingItem by remember { mutableStateOf<StoryItem?>(null) }
+    var showValidationDialog by remember { mutableStateOf(false) }
+    var usageSearchVar by remember { mutableStateOf<String?>(null) }
+
+    croppingItem?.let { targetItem ->
+        ImageCropEditorScreen(
+            assetKey = targetItem.imageKey,
+            imageName = targetItem.name,
+            kind = AssetKind.ITEM,
+            mediaStore = mediaStore,
+            onSaved = { newKey, saveAsNew ->
+                if (saveAsNew) {
+                    var idx = story.items.size + 1
+                    var candidate = "${normalizeVarToken(targetItem.effectiveVarName())}_$idx"
+                    while (findDuplicateVarOwner(story, candidate) != null) {
+                        idx++
+                        candidate = "${normalizeVarToken(targetItem.effectiveVarName())}_$idx"
+                    }
+                    onUpsertItem(
+                        targetItem.copy(
+                            id = "item_${System.currentTimeMillis() % 1000000}",
+                            name = "${targetItem.name} (обрезка)".take(60),
+                            varName = candidate,
+                            imageKey = newKey
+                        )
+                    )
+                } else {
+                    onUpsertItem(targetItem.copy(imageKey = newKey))
+                }
+                croppingItem = null
+            },
+            onBack = { croppingItem = null }
+        )
+        return
+    }
 
     croppingBg?.let { targetBg ->
         ImageCropEditorScreen(
@@ -174,8 +237,22 @@ fun EditorScreen(
         if (uri != null) onImportAsset(uri, AssetKind.BACKGROUND, null)
     }
 
+    val bgExplorerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onImportAsset(uri, AssetKind.BACKGROUND, null)
+    }
+
     val charPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val cid = targetCharIdForPhoto
+        if (uri != null && cid != null) onImportAsset(uri, AssetKind.CHARACTER, cid)
+        targetCharIdForPhoto = null
+    }
+
+    val charExplorerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         val cid = targetCharIdForPhoto
         if (uri != null && cid != null) onImportAsset(uri, AssetKind.CHARACTER, cid)
@@ -220,6 +297,30 @@ fun EditorScreen(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { showValidationDialog = true },
+                    modifier = Modifier.testTag("editor_validate_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.FactCheck,
+                        contentDescription = "Проверка проекта",
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        usageSearchVar = story.stats.firstOrNull()?.effectiveVarName()
+                            ?: story.items.firstOrNull()?.effectiveVarName()
+                            ?: ""
+                    },
+                    modifier = Modifier.testTag("editor_find_var_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = "Поиск переменных",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
                 IconButton(
                     onClick = { onExportStory(story) },
                     modifier = Modifier.testTag("editor_export_button")
@@ -269,6 +370,7 @@ fun EditorScreen(
                 mediaStore = mediaStore,
                 onAddScene = onAddScene,
                 onEditScene = onEditScene,
+                onDuplicateScene = onDuplicateScene,
                 onReorderScenes = onReorderScenes,
                 onSetStartScene = onSetStartScene,
                 onOpenMindmap = onOpenMindmap,
@@ -284,7 +386,21 @@ fun EditorScreen(
                 onPickPortrait = { charId ->
                     targetCharIdForPhoto = charId
                     charPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onPickPortraitExplorer = { charId ->
+                    targetCharIdForPhoto = charId
+                    charExplorerPicker.launch(arrayOf("image/*"))
                 }
+            )
+
+            EditorSection.ITEMS -> ItemsTab(
+                story = story,
+                mediaStore = mediaStore,
+                onUpsertItem = onUpsertItem,
+                onDeleteItem = onDeleteItem,
+                onAddItemFromUri = { uri -> onImportAsset(uri, AssetKind.ITEM, null) },
+                onOpenCropEditor = { item -> croppingItem = item },
+                onFindUsage = { token -> usageSearchVar = token }
             )
 
             EditorSection.MEDIA -> MediaTab(
@@ -292,6 +408,9 @@ fun EditorScreen(
                 mediaStore = mediaStore,
                 onAddBackground = {
                     bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onAddBackgroundExplorer = {
+                    bgExplorerPicker.launch(arrayOf("image/*"))
                 },
                 onAddAudio = {
                     audioPicker.launch(arrayOf("audio/*"))
@@ -315,9 +434,30 @@ fun EditorScreen(
                 },
                 onDeleteFont = onDeleteAsset,
                 onUpsertStat = onUpsertStat,
-                onDeleteStat = onDeleteStat
+                onDeleteStat = onDeleteStat,
+                onFindUsage = { token -> usageSearchVar = token }
             )
         }
+    }
+
+    if (showValidationDialog) {
+        val issues = remember(story) { validateProject(story) }
+        ProjectValidationDialog(
+            issues = issues,
+            onOpenScene = onEditScene,
+            onDismiss = { showValidationDialog = false },
+            onProceedExport = { onExportStory(story) }
+        )
+    }
+
+    usageSearchVar?.let { initialToken ->
+        VariableUsageDialog(
+            story = story,
+            initialVarToken = initialToken,
+            onOpenScene = onEditScene,
+            onRenameVariable = onRenameVariable,
+            onDismiss = { usageSearchVar = null }
+        )
     }
 }
 
@@ -328,6 +468,7 @@ private fun ScenesTab(
     mediaStore: MediaStoreManager,
     onAddScene: () -> Unit,
     onEditScene: (String) -> Unit,
+    onDuplicateScene: (String) -> Unit,
     onReorderScenes: (Int, Int) -> Unit,
     onSetStartScene: (String) -> Unit,
     onOpenMindmap: () -> Unit,
@@ -552,6 +693,16 @@ private fun ScenesTab(
                                 tint = if (isStart) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                             )
                         }
+                        IconButton(
+                            onClick = { onDuplicateScene(scene.id) },
+                            modifier = Modifier.testTag("scene_duplicate_${scene.id}")
+                        ) {
+                            Icon(
+                                Icons.Rounded.ContentCopy,
+                                contentDescription = "Копировать сцену",
+                                tint = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
                         if (canDragReorder) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -612,7 +763,8 @@ private fun CharactersTab(
     onUpsertCharacter: (CharacterDef) -> Unit,
     onDeleteCharacter: (String) -> Unit,
     onOpenGallery: (String) -> Unit,
-    onPickPortrait: (String) -> Unit
+    onPickPortrait: (String) -> Unit,
+    onPickPortraitExplorer: (String) -> Unit
 ) {
     var editingChar by remember { mutableStateOf<CharacterDef?>(null) }
 
@@ -719,6 +871,13 @@ private fun CharactersTab(
                             tint = MaterialTheme.colorScheme.tertiary
                         )
                     }
+                    IconButton(onClick = { onPickPortraitExplorer(ch.id) }) {
+                        Icon(
+                            Icons.Rounded.FolderOpen,
+                            contentDescription = "Добавить через проводник",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     IconButton(onClick = { onDeleteCharacter(ch.id) }) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
@@ -823,6 +982,7 @@ private fun MediaTab(
     story: StoryProject,
     mediaStore: MediaStoreManager,
     onAddBackground: () -> Unit,
+    onAddBackgroundExplorer: () -> Unit,
     onAddAudio: () -> Unit,
     onUpdateAsset: (MediaAsset) -> Unit,
     onCropBackground: (MediaAsset) -> Unit,
@@ -839,24 +999,33 @@ private fun MediaTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Button(
                     onClick = onAddBackground,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("upload_background_button")
+                    modifier = Modifier.testTag("upload_background_button")
                 ) {
                     Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Свой фон", maxLines = 1)
                 }
                 OutlinedButton(
+                    onClick = onAddBackgroundExplorer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("upload_background_explorer_button")
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Проводник", maxLines = 1)
+                }
+                OutlinedButton(
                     onClick = onAddAudio,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("upload_audio_button")
+                    modifier = Modifier.testTag("upload_audio_button")
                 ) {
                     Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1142,12 +1311,42 @@ private fun HudAndStatsTab(
     onImportFont: () -> Unit,
     onDeleteFont: (MediaAsset) -> Unit,
     onUpsertStat: (StatDef) -> Unit,
-    onDeleteStat: (String) -> Unit
+    onDeleteStat: (String) -> Unit,
+    onFindUsage: (String) -> Unit = {}
 ) {
     val cfg = story.hudConfig
     val zero = story.zeroScenes
     val fonts = story.fontConfig
     var editingStat by remember { mutableStateOf<StatDef?>(null) }
+
+    // Local editing state for zero-scene pages prevents Firestore snapshot echoes from jumping the cursor!
+    var page1Title by remember(story.id) { mutableStateOf(zero.helpTitle) }
+    var page1TextValue by remember(story.id) { mutableStateOf(TextFieldValue(zero.helpText)) }
+    var page1Spans by remember(story.id) { mutableStateOf(zero.helpTextSpans) }
+    var page2Title by remember(story.id) { mutableStateOf(zero.authorsTitle) }
+    var page2TextValue by remember(story.id) { mutableStateOf(TextFieldValue(zero.authorsText)) }
+    var page2Spans by remember(story.id) { mutableStateOf(zero.authorsTextSpans) }
+    val zeroPagesDirty = page1Title != zero.helpTitle ||
+        page1TextValue.text != zero.helpText ||
+        page1Spans != zero.helpTextSpans ||
+        page2Title != zero.authorsTitle ||
+        page2TextValue.text != zero.authorsText ||
+        page2Spans != zero.authorsTextSpans
+
+    LaunchedEffect(page1Title, page1TextValue.text, page1Spans, page2Title, page2TextValue.text, page2Spans) {
+        if (!zeroPagesDirty) return@LaunchedEffect
+        delay(650L)
+        onUpdateZeroScenes(
+            zero.copy(
+                helpTitle = page1Title.take(60),
+                helpText = page1TextValue.text.take(3000),
+                helpTextSpans = page1Spans,
+                authorsTitle = page2Title.take(60),
+                authorsText = page2TextValue.text.take(3000),
+                authorsTextSpans = page2Spans
+            )
+        )
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
@@ -1259,45 +1458,94 @@ private fun HudAndStatsTab(
                         HudSwitchRow("Пункт «Продолжить» (окно сохранений)", zero.continueEnabled) {
                             onUpdateZeroScenes(zero.copy(continueEnabled = it))
                         }
-                        HudSwitchRow("Подсцена «Помощь» (текст на весь экран)", zero.helpEnabled) {
+                        HudSwitchRow("Нулевая страница 1", zero.helpEnabled) {
                             onUpdateZeroScenes(zero.copy(helpEnabled = it))
                         }
                         if (zero.helpEnabled) {
                             OutlinedTextField(
-                                value = zero.helpTitle,
-                                onValueChange = { onUpdateZeroScenes(zero.copy(helpTitle = it.take(60))) },
-                                label = { Text("Заголовок «Помощь»") },
+                                value = page1Title,
+                                onValueChange = { page1Title = it.take(60) },
+                                label = { Text("Название страницы 1") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("zero_page1_title_input")
                             )
-                            OutlinedTextField(
-                                value = zero.helpText,
-                                onValueChange = { onUpdateZeroScenes(zero.copy(helpText = it.take(3000))) },
-                                label = { Text("Текст помощи") },
-                                minLines = 3,
-                                maxLines = 7,
-                                modifier = Modifier.fillMaxWidth()
+                            ZeroPageRichEditor(
+                                story = story,
+                                label = "Текст страницы 1",
+                                textFieldValue = page1TextValue,
+                                spans = page1Spans,
+                                testTag = "zero_page1_text_input",
+                                onValueChange = { next ->
+                                    if (next.text.length <= 3000) {
+                                        if (next.text != page1TextValue.text) {
+                                            page1Spans = adjustSpansForTextEdit(page1TextValue.text, next.text, page1Spans)
+                                        }
+                                        page1TextValue = next
+                                    }
+                                },
+                                onSpansChange = { page1Spans = it }
                             )
                         }
-                        HudSwitchRow("Подсцена «Авторы» (текст на весь экран)", zero.authorsEnabled) {
+                        HudSwitchRow("Нулевая страница 2", zero.authorsEnabled) {
                             onUpdateZeroScenes(zero.copy(authorsEnabled = it))
                         }
                         if (zero.authorsEnabled) {
                             OutlinedTextField(
-                                value = zero.authorsTitle,
-                                onValueChange = { onUpdateZeroScenes(zero.copy(authorsTitle = it.take(60))) },
-                                label = { Text("Заголовок «Авторы»") },
+                                value = page2Title,
+                                onValueChange = { page2Title = it.take(60) },
+                                label = { Text("Название страницы 2") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("zero_page2_title_input")
                             )
-                            OutlinedTextField(
-                                value = zero.authorsText,
-                                onValueChange = { onUpdateZeroScenes(zero.copy(authorsText = it.take(3000))) },
-                                label = { Text("Текст об авторах") },
-                                minLines = 3,
-                                maxLines = 7,
-                                modifier = Modifier.fillMaxWidth()
+                            ZeroPageRichEditor(
+                                story = story,
+                                label = "Текст страницы 2",
+                                textFieldValue = page2TextValue,
+                                spans = page2Spans,
+                                testTag = "zero_page2_text_input",
+                                onValueChange = { next ->
+                                    if (next.text.length <= 3000) {
+                                        if (next.text != page2TextValue.text) {
+                                            page2Spans = adjustSpansForTextEdit(page2TextValue.text, next.text, page2Spans)
+                                        }
+                                        page2TextValue = next
+                                    }
+                                },
+                                onSpansChange = { page2Spans = it }
                             )
+                        }
+                        if (zero.helpEnabled || zero.authorsEnabled) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onUpdateZeroScenes(
+                                            zero.copy(
+                                                helpTitle = page1Title.take(60),
+                                                helpText = page1TextValue.text.take(3000),
+                                                helpTextSpans = page1Spans,
+                                                authorsTitle = page2Title.take(60),
+                                                authorsText = page2TextValue.text.take(3000),
+                                                authorsTextSpans = page2Spans
+                                            )
+                                        )
+                                    },
+                                    enabled = zeroPagesDirty,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("save_zero_pages_button")
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (zeroPagesDirty) "Сохранить страницы" else "Сохранено")
+                                }
+                            }
                         }
                     }
                 }
@@ -1486,6 +1734,9 @@ private fun HudAndStatsTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    IconButton(onClick = { onFindUsage(st.effectiveVarName()) }) {
+                        Icon(Icons.Rounded.Search, contentDescription = "Где используется", tint = MaterialTheme.colorScheme.tertiary)
+                    }
                     IconButton(onClick = { editingStat = st }) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Редактировать показатель", tint = MaterialTheme.colorScheme.primary)
                     }
@@ -1499,6 +1750,7 @@ private fun HudAndStatsTab(
 
     editingStat?.let { draft ->
         StatEditDialog(
+            story = story,
             draft = draft,
             isNew = story.stats.none { it.id == draft.id },
             onDismiss = { editingStat = null },
@@ -1513,6 +1765,7 @@ private fun HudAndStatsTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StatEditDialog(
+    story: StoryProject,
     draft: StatDef,
     isNew: Boolean,
     onDismiss: () -> Unit,
@@ -1528,7 +1781,14 @@ private fun StatEditDialog(
     var asBar by remember(draft.id) { mutableStateOf(draft.displayAsBar) }
     var colorHex by remember(draft.id) { mutableStateOf(draft.colorHex) }
 
-    val sanitizedVar = varName.trim().removePrefix("$").replace(Regex("[^a-zA-Z0-9_а-яА-ЯёЁ]"), "")
+    val sanitizedVar = normalizeVarToken(varName)
+    val effectiveVar = sanitizedVar.ifBlank {
+        normalizeVarToken(name.lowercase())
+    }
+    val duplicateOwner = remember(story.stats, story.items, effectiveVar, draft.id) {
+        if (effectiveVar.isBlank()) null
+        else findDuplicateVarOwner(story, effectiveVar, excludeStatId = draft.id)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1552,9 +1812,16 @@ private fun StatEditDialog(
                     value = varName,
                     onValueChange = { varName = it.take(28) },
                     label = { Text("Переменная (без \$, напр. hp)") },
+                    isError = duplicateOwner != null,
                     supportingText = {
-                        val preview = sanitizedVar.ifBlank { name.lowercase().replace(Regex("[^a-z0-9_а-яё]"), "_") }
-                        Text("В тексте используйте: \$$preview")
+                        if (duplicateOwner != null) {
+                            Text(
+                                text = "Имя \$$effectiveVar уже занято: $duplicateOwner",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            Text("В тексте используйте: \$$effectiveVar")
+                        }
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1649,7 +1916,7 @@ private fun StatEditDialog(
                         )
                     )
                 },
-                enabled = name.isNotBlank()
+                enabled = name.isNotBlank() && duplicateOwner == null
             ) { Text("Сохранить") }
         },
         dismissButton = {
@@ -1705,5 +1972,193 @@ private fun HudSwitchRow(label: String, checked: Boolean, onChange: (Boolean) ->
             modifier = Modifier.weight(1f)
         )
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ZeroPageRichEditor(
+    story: StoryProject,
+    label: String,
+    textFieldValue: TextFieldValue,
+    spans: List<RichTextSpan>,
+    testTag: String,
+    onValueChange: (TextFieldValue) -> Unit,
+    onSpansChange: (List<RichTextSpan>) -> Unit
+) {
+    val selStart = minOf(textFieldValue.selection.start, textFieldValue.selection.end)
+    val selEnd = maxOf(textFieldValue.selection.start, textFieldValue.selection.end)
+    val hasSelection = selEnd > selStart
+    val activeStyle = remember(spans, selStart, selEnd, textFieldValue.text.length) {
+        getActiveStyleAtSelection(textFieldValue.text.length, spans, selStart, selEnd)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ZeroFormatBtn(activeStyle.bold, hasSelection, Icons.Rounded.FormatBold, "Жирный") {
+                onSpansChange(applyStyleToRange(textFieldValue.text.length, spans, selStart, selEnd, toggleBold = true))
+            }
+            ZeroFormatBtn(activeStyle.italic, hasSelection, Icons.Rounded.FormatItalic, "Курсив") {
+                onSpansChange(applyStyleToRange(textFieldValue.text.length, spans, selStart, selEnd, toggleItalic = true))
+            }
+            ZeroFormatBtn(activeStyle.underline, hasSelection, Icons.Rounded.FormatUnderlined, "Подчёркнутый") {
+                onSpansChange(applyStyleToRange(textFieldValue.text.length, spans, selStart, selEnd, toggleUnderline = true))
+            }
+            ZeroFormatBtn(false, hasSelection, Icons.Rounded.FormatClear, "Сбросить стиль") {
+                onSpansChange(clearStylesInRange(textFieldValue.text.length, spans, selStart, selEnd))
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                IconButton(
+                    onClick = {
+                        val cur = textFieldValue.text
+                        val s = selStart.coerceIn(0, cur.length)
+                        val e = selEnd.coerceIn(s, cur.length)
+                        val (next, cursor) = if (e > s) {
+                            val selected = cur.substring(s, e)
+                            val tpl = "[https://|$selected]"
+                            cur.replaceRange(s, e, tpl) to (s + "[https://".length)
+                        } else {
+                            val tpl = "[https://example.com|текст ссылки]"
+                            cur.replaceRange(s, s, tpl) to (s + 1)
+                        }
+                        onSpansChange(adjustSpansForTextEdit(cur, next, spans))
+                        onValueChange(TextFieldValue(next, TextRange(cursor)))
+                    }
+                ) {
+                    Text("🔗", fontSize = 18.sp)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RICH_TEXT_COLORS.forEach { sw ->
+                val active = activeStyle.colorHex.equals(sw.hex, ignoreCase = true)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = hasSelection) {
+                            onSpansChange(applyStyleToRange(textFieldValue.text.length, spans, selStart, selEnd, setColorHex = sw.hex))
+                        }
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = parseHexColor(sw.hex).copy(alpha = if (hasSelection || active) 1f else 0.4f),
+                        border = if (active) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
+                        modifier = Modifier.size(if (active) 30.dp else 26.dp)
+                    ) {}
+                }
+            }
+        }
+        val richVisual = remember(spans) { RichTextVisualTransformation(spans) }
+        OutlinedTextField(
+            value = textFieldValue,
+            onValueChange = onValueChange,
+            visualTransformation = richVisual,
+            label = { Text(label) },
+            minLines = 3,
+            maxLines = 8,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
+        )
+        if (story.stats.isNotEmpty() || story.items.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                story.stats.forEach { st ->
+                    val token = "\$${st.effectiveVarName()}"
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.clickable {
+                            val cur = textFieldValue.text
+                            val next = if (cur.isEmpty() || cur.endsWith(" ")) "$cur$token" else "$cur $token"
+                            onSpansChange(adjustSpansForTextEdit(cur, next, spans))
+                            onValueChange(TextFieldValue(next, TextRange(next.length)))
+                        }
+                    ) {
+                        Text(
+                            text = token,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                story.items.forEach { item ->
+                    val token = "\$${item.effectiveVarName()}"
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.clickable {
+                            val cur = textFieldValue.text
+                            val next = if (cur.isEmpty() || cur.endsWith(" ")) "$cur$token" else "$cur $token"
+                            onSpansChange(adjustSpansForTextEdit(cur, next, spans))
+                            onValueChange(TextFieldValue(next, TextRange(next.length)))
+                        }
+                    ) {
+                        Text(
+                            text = token,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+        Text(
+            text = "Поддерживаются жирный, курсив, подчёркивание, цвета, \$переменные и [https://адрес|текст].",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ZeroFormatBtn(
+    active: Boolean,
+    enabled: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (active) 1.5.dp else 1.dp,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        )
+    ) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = when {
+                    active -> MaterialTheme.colorScheme.primary
+                    enabled -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                }
+            )
+        }
     }
 }

@@ -13,7 +13,10 @@ import com.example.data.ProjectExporter
 import com.example.data.ProjectImporter
 import com.example.data.StarterStory
 import com.example.data.ensureUniqueSceneNumbers
+import com.example.data.findDuplicateVarOwner
 import com.example.data.nextUniqueSceneNumber
+import com.example.data.normalizeVarToken
+import com.example.data.renameVariableGlobally as renameVarInProject
 import com.example.ui.screens.ImportUiState
 import com.example.model.AssetKind
 import com.example.model.CharacterDef
@@ -26,8 +29,11 @@ import com.example.model.HudConfig
 import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
 import com.example.model.SceneNode
+import com.example.model.SlideInputMode
+import com.example.model.SoundEffect
 import com.example.model.StatDef
 import com.example.model.StatType
+import com.example.model.StoryItem
 import com.example.model.StoryProject
 import com.example.model.UiState
 import com.example.model.ZeroScenesConfig
@@ -55,6 +61,7 @@ enum class MainTab(val labelRu: String) {
 enum class EditorSection(val labelRu: String) {
     SCENES("Сцены"),
     CHARACTERS("Герои"),
+    ITEMS("Вещи"),
     MEDIA("Ресурсы"),
     HUD("Интерфейс")
 }
@@ -73,6 +80,7 @@ data class PlaybackState(
     val zeroScreen: ZeroScreenMode = ZeroScreenMode.NONE,
     val statValues: Map<String, Int> = emptyMap(),
     val statTextValues: Map<String, String> = emptyMap(),
+    val collectedItemIds: Set<String> = emptySet(),
     val visitedSceneIds: List<String> = emptyList(),
     val isMuted: Boolean = false,
     val lastDeltaBanner: String? = null
@@ -303,6 +311,28 @@ class KvestomaniaViewModel(
         _editingSceneId.value = newId
     }
 
+    fun duplicateScene(sceneId: String) {
+        val story = activeStory() ?: return
+        val sourceIdx = story.scenes.indexOfFirst { it.id == sceneId }
+        if (sourceIdx < 0) return
+        val source = story.scenes[sourceIdx]
+        val nextNum = nextUniqueSceneNumber(story.scenes)
+        val stamp = System.currentTimeMillis() % 1000000
+        val newSceneId = "scene_${stamp}_$nextNum"
+        val cloned = source.copy(
+            id = newSceneId,
+            sceneNumber = nextNum,
+            title = "${source.title} (копия)".take(120),
+            choices = source.choices.mapIndexed { idx, ch ->
+                ch.copy(id = "ch_${stamp}_${nextNum}_$idx")
+            }
+        )
+        val nextList = story.scenes.toMutableList().apply {
+            add(sourceIdx + 1, cloned)
+        }
+        saveStory(story.copy(scenes = ensureUniqueSceneNumbers(nextList)), toast = "Создана копия сцены #$nextNum")
+    }
+
     fun reorderScenes(fromIndex: Int, toIndex: Int) {
         val story = activeStory() ?: return
         if (fromIndex == toIndex || fromIndex !in story.scenes.indices || toIndex !in story.scenes.indices) return
@@ -337,11 +367,19 @@ class KvestomaniaViewModel(
         val filtered = story.scenes
             .filterNot { it.id == sceneId }
             .map { sc ->
+                val cfg = sc.inputConfig
                 sc.copy(
                     nextSceneId = if (sc.nextSceneId == sceneId) "" else sc.nextSceneId,
                     choices = sc.choices.map { ch ->
                         if (ch.targetSceneId == sceneId) ch.copy(targetSceneId = "") else ch
-                    }
+                    },
+                    inputConfig = cfg.copy(
+                        nextSceneId = if (cfg.nextSceneId == sceneId) "" else cfg.nextSceneId,
+                        onEqualSceneId = if (cfg.onEqualSceneId == sceneId) "" else cfg.onEqualSceneId,
+                        onGreaterSceneId = if (cfg.onGreaterSceneId == sceneId) "" else cfg.onGreaterSceneId,
+                        onLessSceneId = if (cfg.onLessSceneId == sceneId) "" else cfg.onLessSceneId,
+                        onOtherSceneId = if (cfg.onOtherSceneId == sceneId) "" else cfg.onOtherSceneId
+                    )
                 )
             }
         val newStart = if (story.startSceneId == sceneId) filtered.first().id else story.startSceneId
@@ -377,8 +415,83 @@ class KvestomaniaViewModel(
         saveStory(story.copy(characters = updatedChars, scenes = updatedScenes), toast = "Персонаж удалён")
     }
 
+    fun upsertItem(item: StoryItem) {
+        val story = activeStory() ?: return
+        val normalizedVar = normalizeVarToken(item.effectiveVarName())
+        val collision = findDuplicateVarOwner(
+            story = story,
+            candidateVar = normalizedVar,
+            excludeItemId = item.id
+        )
+        if (collision != null) {
+            _messages.tryEmit("Переменная \$$normalizedVar уже используется ($collision)")
+            return
+        }
+        val cleanItem = item.copy(
+            name = item.name.trim().ifBlank { "Вещь" }.take(60),
+            varName = normalizedVar
+        )
+        val exists = story.items.any { it.id == cleanItem.id }
+        val updated = if (exists) {
+            story.items.map { if (it.id == cleanItem.id) cleanItem else it }
+        } else {
+            story.items + cleanItem
+        }
+        saveStory(story.copy(items = updated), toast = "Вещь сохранена")
+    }
+
+    fun deleteItem(itemId: String) {
+        val story = activeStory() ?: return
+        val updatedItems = story.items.filterNot { it.id == itemId }
+        val updatedScenes = story.scenes.map { sc ->
+            sc.copy(
+                itemsOnStage = sc.itemsOnStage.filterNot { it.itemId == itemId },
+                grantItemIds = sc.grantItemIds.filterNot { it == itemId },
+                removeItemIds = sc.removeItemIds.filterNot { it == itemId },
+                choices = sc.choices.map { ch ->
+                    ch.copy(
+                        grantItemIds = ch.grantItemIds.filterNot { it == itemId },
+                        removeItemIds = ch.removeItemIds.filterNot { it == itemId }
+                    )
+                }
+            )
+        }
+        saveStory(story.copy(items = updatedItems, scenes = updatedScenes), toast = "Вещь удалена")
+    }
+
+    fun renameVariableGlobally(oldVar: String, newVar: String) {
+        val story = activeStory() ?: return
+        val cleanOld = normalizeVarToken(oldVar)
+        val cleanNew = normalizeVarToken(newVar)
+        if (cleanOld.isBlank() || cleanNew.isBlank() || cleanOld.equals(cleanNew, ignoreCase = true)) return
+        val matchStat = story.stats.firstOrNull { it.effectiveVarName().equals(cleanOld, ignoreCase = true) }
+        val matchItem = story.items.firstOrNull { it.effectiveVarName().equals(cleanOld, ignoreCase = true) }
+        val collision = findDuplicateVarOwner(
+            story = story,
+            candidateVar = cleanNew,
+            excludeStatId = matchStat?.id,
+            excludeItemId = matchItem?.id
+        )
+        if (collision != null) {
+            _messages.tryEmit("Имя \$$cleanNew уже занято ($collision)")
+            return
+        }
+        val updated = renameVarInProject(story, cleanOld, cleanNew)
+        saveStory(updated, toast = "Переменная \$$cleanOld переименована в \$$cleanNew")
+    }
+
     fun upsertStat(stat: StatDef) {
         val story = activeStory() ?: return
+        val normalizedVar = normalizeVarToken(stat.effectiveVarName())
+        val collision = findDuplicateVarOwner(
+            story = story,
+            candidateVar = normalizedVar,
+            excludeStatId = stat.id
+        )
+        if (collision != null) {
+            _messages.tryEmit("Переменная \$$normalizedVar уже используется ($collision)")
+            return
+        }
         val exists = story.stats.any { it.id == stat.id }
         val updated = if (exists) {
             story.stats.map { if (it.id == stat.id) stat else it }
@@ -437,6 +550,28 @@ class KvestomaniaViewModel(
                             } else ch
                         }
                         saveStory(story.copy(characters = updatedChars), toast = "Изображение «$label» добавлено в галерею")
+                    }
+                    kind == AssetKind.ITEM -> {
+                        if (targetCharacterId != null) {
+                            val updatedItems = story.items.map { item ->
+                                if (item.id == targetCharacterId) item.copy(imageKey = assetKey) else item
+                            }
+                            saveStory(story.copy(items = updatedItems), toast = "Изображение вещи обновлено")
+                        } else {
+                            var idx = story.items.size + 1
+                            var candidateVar = "item_$idx"
+                            while (findDuplicateVarOwner(story, candidateVar) != null) {
+                                idx++
+                                candidateVar = "item_$idx"
+                            }
+                            val newItem = StoryItem(
+                                id = "item_${System.currentTimeMillis() % 1000000}",
+                                name = label.ifBlank { "Вещь $idx" }.take(60),
+                                varName = candidateVar,
+                                imageKey = assetKey
+                            )
+                            saveStory(story.copy(items = story.items + newItem), toast = "Вещь «${newItem.name}» добавлена (\$$candidateVar)")
+                        }
                     }
                     kind == AssetKind.BACKGROUND -> {
                         val asset = MediaAsset(
@@ -524,7 +659,7 @@ class KvestomaniaViewModel(
                     toast = "Шрифт удалён"
                 )
             }
-            AssetKind.CHARACTER -> Unit
+            AssetKind.CHARACTER, AssetKind.ITEM -> Unit
         }
     }
 
@@ -551,7 +686,7 @@ class KvestomaniaViewModel(
                 ),
                 toast = "Название шрифта обновлено"
             )
-            AssetKind.CHARACTER -> Unit
+            AssetKind.CHARACTER, AssetKind.ITEM -> Unit
         }
     }
 
@@ -578,12 +713,17 @@ class KvestomaniaViewModel(
         soundEngine.stop()
     }
 
+    fun previewSfx(effect: SoundEffect) {
+        soundEngine.playSfx(effect, ignoreMute = true)
+    }
+
     // --- Interactive Playback Engine ---
     fun startStory(
         story: StoryProject,
         fromSceneId: String? = null,
         initialStats: Map<String, Int>? = null,
         initialTextStats: Map<String, String>? = null,
+        initialCollectedItems: Set<String>? = null,
         visited: List<String>? = null,
         bypassZeroMenu: Boolean = false
     ) {
@@ -602,6 +742,7 @@ class KvestomaniaViewModel(
                 zeroScreen = ZeroScreenMode.MENU,
                 statValues = story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue },
                 statTextValues = story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue },
+                collectedItemIds = emptySet(),
                 visitedSceneIds = emptyList(),
                 isMuted = _playback.value.isMuted,
                 lastDeltaBanner = null
@@ -622,6 +763,17 @@ class KvestomaniaViewModel(
             applySceneValues(story, numStats, txtStats, scene.entryStatEffects, scene.entryStatValues)
         } else Triple(numStats, txtStats, null)
 
+        val validItemIds = story.items.map { it.id }.toSet()
+        val itemsAfterStart = if (initialCollectedItems != null) {
+            initialCollectedItems.intersect(validItemIds)
+        } else if (scene != null) {
+            val base = mutableSetOf<String>()
+            scene.itemsOnStage.forEach { if (it.itemId in validItemIds) base.add(it.itemId) }
+            scene.grantItemIds.forEach { if (it in validItemIds) base.add(it) }
+            scene.removeItemIds.forEach { base.remove(it) }
+            base
+        } else emptySet()
+
         _selectedStoryId.value = story.id
         _returnToMenuSaves.value = false
         _playback.value = PlaybackState(
@@ -631,11 +783,13 @@ class KvestomaniaViewModel(
             zeroScreen = ZeroScreenMode.NONE,
             statValues = applied.first,
             statTextValues = applied.second,
+            collectedItemIds = itemsAfterStart,
             visitedSceneIds = visited ?: listOf(startId),
             isMuted = _playback.value.isMuted,
             lastDeltaBanner = null
         )
         syncMusicForScene(story, scene)
+        if (scene != null) soundEngine.playSfx(scene.soundEffect)
         persistAutoSave(story, _playback.value)
     }
 
@@ -665,6 +819,7 @@ class KvestomaniaViewModel(
             fromSceneId = slot.sceneId,
             initialStats = slot.statValues.ifEmpty { story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue } },
             initialTextStats = slot.statTextValues.ifEmpty { story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue } },
+            initialCollectedItems = slot.collectedItemIds.toSet(),
             visited = slot.visitedSceneIds.ifEmpty { listOf(slot.sceneId) },
             bypassZeroMenu = true
         )
@@ -683,14 +838,117 @@ class KvestomaniaViewModel(
         val state = _playback.value
         val story = currentStories().firstOrNull { it.id == state.storyId } ?: return
         if (choice.targetSceneId.isBlank()) return
-        goToScene(story, choice.targetSceneId, choice.statEffects, choice.statSetValues)
+        goToScene(
+            story = story,
+            targetId = choice.targetSceneId,
+            choiceEffects = choice.statEffects,
+            choiceSetValues = choice.statSetValues,
+            choiceGrantItems = choice.grantItemIds,
+            choiceRemoveItems = choice.removeItemIds
+        )
+    }
+
+    fun submitSlideInput(rawInput: String) {
+        val state = _playback.value
+        val story = currentStories().firstOrNull { it.id == state.storyId } ?: return
+        val scene = story.scenes.firstOrNull { it.id == state.currentSceneId } ?: return
+        val cfg = scene.inputConfig
+        if (cfg.mode == SlideInputMode.NONE) return
+        val trimmed = rawInput.trim()
+        val normalizedTarget = normalizeVarToken(cfg.targetVarName)
+        val matchedStat = story.stats.firstOrNull {
+            it.id == cfg.targetVarName || normalizeVarToken(it.effectiveVarName()) == normalizedTarget
+        }
+
+        when (cfg.mode) {
+            SlideInputMode.NONE -> return
+            SlideInputMode.ASSIGN_VARIABLE -> {
+                val updatedNums = state.statValues.toMutableMap()
+                val updatedTexts = state.statTextValues.toMutableMap()
+                val banner = if (matchedStat != null) {
+                    if (matchedStat.statType == StatType.NUMBER) {
+                        val parsed = trimmed.toIntOrNull()
+                        if (parsed != null) {
+                            val bounded = parsed.coerceIn(matchedStat.minValue, matchedStat.maxValue.coerceAtLeast(parsed))
+                            updatedNums[matchedStat.id] = bounded
+                            "${matchedStat.name}: $bounded"
+                        } else {
+                            updatedTexts[matchedStat.id] = trimmed
+                            "${matchedStat.name}: $trimmed"
+                        }
+                    } else {
+                        updatedTexts[matchedStat.id] = trimmed
+                        "${matchedStat.name}: $trimmed"
+                    }
+                } else {
+                    if (normalizedTarget.isNotBlank()) updatedTexts[normalizedTarget] = trimmed
+                    null
+                }
+                val targetId = cfg.nextSceneId.ifBlank { scene.nextSceneId }
+                if (targetId.isBlank()) {
+                    val nextState = state.copy(
+                        statValues = updatedNums,
+                        statTextValues = updatedTexts,
+                        lastDeltaBanner = banner
+                    )
+                    _playback.value = nextState
+                    persistAutoSave(story, nextState)
+                    return
+                }
+                _playback.value = state.copy(
+                    statValues = updatedNums,
+                    statTextValues = updatedTexts,
+                    lastDeltaBanner = banner
+                )
+                goToScene(story, targetId, emptyMap(), emptyMap())
+            }
+            SlideInputMode.COMPARE_VARIABLE -> {
+                val currentValueStr = when {
+                    matchedStat != null && matchedStat.statType == StatType.NUMBER ->
+                        (state.statValues[matchedStat.id] ?: matchedStat.initialValue).toString()
+                    matchedStat != null ->
+                        state.statTextValues[matchedStat.id] ?: matchedStat.initialTextValue
+                    normalizedTarget.isNotBlank() -> {
+                        val matchedItem = story.items.firstOrNull {
+                            it.id == cfg.targetVarName || normalizeVarToken(it.effectiveVarName()) == normalizedTarget
+                        }
+                        state.statTextValues[normalizedTarget] ?: matchedItem?.name.orEmpty()
+                    }
+                    else -> ""
+                }.trim()
+
+                val inputNum = trimmed.toDoubleOrNull()
+                val currentNum = currentValueStr.toDoubleOrNull()
+                val targetId = if (inputNum != null && currentNum != null) {
+                    when {
+                        inputNum == currentNum -> cfg.onEqualSceneId
+                        inputNum > currentNum -> cfg.onGreaterSceneId.ifBlank { cfg.onOtherSceneId }
+                        else -> cfg.onLessSceneId.ifBlank { cfg.onOtherSceneId }
+                    }
+                } else {
+                    if (trimmed.equals(currentValueStr, ignoreCase = true)) {
+                        cfg.onEqualSceneId
+                    } else {
+                        cfg.onOtherSceneId
+                    }
+                }.ifBlank { scene.nextSceneId }
+
+                if (targetId.isBlank()) {
+                    _messages.tryEmit("Не задана целевая сцена для этого результата сравнения")
+                    return
+                }
+                goToScene(story, targetId, emptyMap(), emptyMap())
+            }
+        }
     }
 
     private fun goToScene(
         story: StoryProject,
         targetId: String,
         choiceEffects: Map<String, Int>,
-        choiceSetValues: Map<String, String>
+        choiceSetValues: Map<String, String>,
+        choiceGrantItems: List<String> = emptyList(),
+        choiceRemoveItems: List<String> = emptyList()
     ) {
         val nextScene = story.scenes.firstOrNull { it.id == targetId } ?: run {
             _messages.tryEmit("Целевая сцена не найдена")
@@ -699,18 +957,46 @@ class KvestomaniaViewModel(
         val state = _playback.value
         val afterChoice = applySceneValues(story, state.statValues, state.statTextValues, choiceEffects, choiceSetValues)
         val afterEntry = applySceneValues(story, afterChoice.first, afterChoice.second, nextScene.entryStatEffects, nextScene.entryStatValues)
-        val note = listOfNotNull(afterChoice.third, afterEntry.third).joinToString(" • ").ifBlank { null }
+
+        val validItemIds = story.items.map { it.id }.toSet()
+        val nextInventory = state.collectedItemIds.toMutableSet()
+        val itemNotes = mutableListOf<String>()
+
+        fun grant(id: String) {
+            if (id in validItemIds && nextInventory.add(id)) {
+                story.items.firstOrNull { it.id == id }?.let { itemNotes += "+ ${it.name}" }
+            }
+        }
+        fun remove(id: String) {
+            if (nextInventory.remove(id)) {
+                story.items.firstOrNull { it.id == id }?.let { itemNotes += "− ${it.name}" }
+            }
+        }
+
+        choiceGrantItems.forEach(::grant)
+        choiceRemoveItems.forEach(::remove)
+        nextScene.itemsOnStage.forEach { grant(it.itemId) }
+        nextScene.grantItemIds.forEach(::grant)
+        nextScene.removeItemIds.forEach(::remove)
+
+        val note = listOfNotNull(
+            afterChoice.third,
+            afterEntry.third,
+            itemNotes.joinToString(", ").ifBlank { null }
+        ).joinToString(" • ").ifBlank { null }
 
         val updatedPlayback = state.copy(
             currentSceneId = nextScene.id,
             zeroScreen = ZeroScreenMode.NONE,
             statValues = afterEntry.first,
             statTextValues = afterEntry.second,
+            collectedItemIds = nextInventory,
             visitedSceneIds = (state.visitedSceneIds + nextScene.id).takeLast(500),
             lastDeltaBanner = note
         )
         _playback.value = updatedPlayback
         syncMusicForScene(story, nextScene)
+        soundEngine.playSfx(nextScene.soundEffect)
         persistAutoSave(story, updatedPlayback)
     }
 
@@ -806,6 +1092,7 @@ class KvestomaniaViewModel(
             scenePreview = scene.text.take(140),
             statValues = state.statValues,
             statTextValues = state.statTextValues,
+            collectedItemIds = state.collectedItemIds.toList(),
             visitedSceneIds = state.visitedSceneIds,
             autoSave = true
         )
@@ -827,6 +1114,7 @@ class KvestomaniaViewModel(
             scenePreview = scene.text.take(140),
             statValues = state.statValues,
             statTextValues = state.statTextValues,
+            collectedItemIds = state.collectedItemIds.toList(),
             visitedSceneIds = state.visitedSceneIds,
             autoSave = false
         )

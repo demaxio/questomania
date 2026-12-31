@@ -182,6 +182,7 @@ private fun KvestomaniaApp(
                 mediaStore = viewModel.mediaStore,
                 onAdvanceNext = { viewModel.advanceNextScene() },
                 onChoose = { viewModel.chooseOption(it) },
+                onSubmitInput = { viewModel.submitSlideInput(it) },
                 onToggleMute = { viewModel.toggleMute() },
                 onSaveSlot = { viewModel.saveManualSlot(it) },
                 onLoadSave = { viewModel.resumeFromSave(it) },
@@ -215,6 +216,11 @@ private fun KvestomaniaApp(
                         scenes = activeStory.scenes.map { if (it.id == sc.id) sc else it }
                     ), fromSceneId = sc.id)
                 },
+                onDuplicate = { scId ->
+                    viewModel.duplicateScene(scId)
+                    viewModel.openSceneEditor(null)
+                },
+                onPreviewSfx = { viewModel.previewSfx(it) },
                 onDelete = { viewModel.deleteScene(it) },
                 onBack = { viewModel.openSceneEditor(null) }
             )
@@ -354,14 +360,18 @@ private fun KvestomaniaApp(
                         onExportStory = { viewModel.openExportDialog(it) },
                         onAddScene = { viewModel.addSceneToActiveStory() },
                         onEditScene = { viewModel.openSceneEditor(it) },
+                        onDuplicateScene = { viewModel.duplicateScene(it) },
                         onReorderScenes = { from, to -> viewModel.reorderScenes(from, to) },
                         onSetStartScene = { viewModel.setStartScene(it) },
                         onOpenMindmap = { viewModel.openMindmap(true) },
                         onUpsertCharacter = { viewModel.upsertCharacter(it) },
                         onDeleteCharacter = { viewModel.deleteCharacter(it) },
                         onOpenCharacterGallery = { viewModel.openCharacterGallery(it) },
+                        onUpsertItem = { viewModel.upsertItem(it) },
+                        onDeleteItem = { viewModel.deleteItem(it) },
                         onUpsertStat = { viewModel.upsertStat(it) },
                         onDeleteStat = { viewModel.deleteStat(it) },
+                        onRenameVariable = { oldV, newV -> viewModel.renameVariableGlobally(oldV, newV) },
                         onUpdateHudConfig = { viewModel.updateHudConfig(it) },
                         onUpdateZeroScenes = { viewModel.updateZeroScenes(it) },
                         onUpdateFontConfig = { viewModel.updateFontConfig(it) },
@@ -401,6 +411,13 @@ private fun KvestomaniaApp(
             onSaveToUri = { viewModel.saveExportToUri(it) },
             onUploadToDrive = { viewModel.uploadExportToGoogleDrive(context) },
             onShare = { viewModel.shareExportedZip(context) },
+            onOpenScene = { scId ->
+                viewModel.dismissExportDialog()
+                exportState.story?.let { st ->
+                    viewModel.selectStoryForEditing(st.id, openEditor = true)
+                    viewModel.openSceneEditor(scId)
+                }
+            },
             onDismiss = { viewModel.dismissExportDialog() }
         )
     }

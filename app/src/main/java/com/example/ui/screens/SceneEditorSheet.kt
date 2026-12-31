@@ -33,12 +33,19 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatClear
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
@@ -60,10 +67,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,26 +86,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.MediaStoreManager
 import com.example.data.RICH_TEXT_COLORS
 import com.example.data.RichTextVisualTransformation
 import com.example.data.adjustSpansForTextEdit
 import com.example.data.applyStyleToRange
 import com.example.data.clearStylesInRange
+import com.example.data.buildRichAnnotatedString
 import com.example.data.computePredecessorStatHints
 import com.example.data.getActiveStyleAtSelection
 import com.example.data.matchesSceneQuery
+import com.example.data.parseHyperlinksForDisplay
 import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
+import com.example.model.BackgroundFitMode
 import com.example.model.CharacterAnimation
 import com.example.model.CharacterDef
 import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
+import com.example.model.ChoiceCondition
+import com.example.model.ChoiceConditionType
 import com.example.model.DialogueChoice
 import com.example.model.MusicPlayMode
 import com.example.model.SceneNode
+import com.example.model.SlideEffect
+import com.example.model.SlideInputMode
+import com.example.model.SoundEffect
 import com.example.model.SpeakerNameMode
 import com.example.model.StageCharacter
+import com.example.model.StageItem
 import com.example.model.StatType
 import com.example.model.StoryProject
 import com.example.ui.components.CharacterSpriteImage
@@ -109,6 +130,8 @@ fun SceneEditorScreen(
     mediaStore: MediaStoreManager,
     onSave: (SceneNode) -> Unit,
     onPreviewPlay: (SceneNode) -> Unit,
+    onDuplicate: (String) -> Unit = {},
+    onPreviewSfx: (SoundEffect) -> Unit = {},
     onDelete: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -125,17 +148,26 @@ fun SceneEditorScreen(
     var speakerColorOverrideHex by remember(initialScene.id) { mutableStateOf(initialScene.speakerColorOverrideHex) }
     var backgroundId by remember(initialScene.id) { mutableStateOf(initialScene.backgroundId) }
     var bgAnim by remember(initialScene.id) { mutableStateOf(initialScene.backgroundAnim) }
+    var bgFitMode by remember(initialScene.id) { mutableStateOf(initialScene.backgroundFitMode) }
+    var slideEffect by remember(initialScene.id) { mutableStateOf(initialScene.slideEffect) }
+    var soundEffect by remember(initialScene.id) { mutableStateOf(initialScene.soundEffect) }
     var musicId by remember(initialScene.id) { mutableStateOf(initialScene.musicId) }
     var onceMusicId by remember(initialScene.id) { mutableStateOf(initialScene.onceMusicId) }
     var showStats by remember(initialScene.id) { mutableStateOf(initialScene.showStats) }
     var stage by remember(initialScene.id) { mutableStateOf(initialScene.charactersOnStage) }
+    var itemsStage by remember(initialScene.id) { mutableStateOf(initialScene.itemsOnStage) }
+    var grantItemIds by remember(initialScene.id) { mutableStateOf(initialScene.grantItemIds) }
+    var removeItemIds by remember(initialScene.id) { mutableStateOf(initialScene.removeItemIds) }
+    var inputConfig by remember(initialScene.id) { mutableStateOf(initialScene.inputConfig) }
     var choices by remember(initialScene.id) { mutableStateOf(initialScene.choices) }
     var nextSceneId by remember(initialScene.id) { mutableStateOf(initialScene.nextSceneId) }
     var entryValues by remember(initialScene.id) { mutableStateOf(initialScene.entryStatValues) }
+    var effectReplayTick by remember { mutableIntStateOf(0) }
 
     var galleryPickerStageIdx by remember { mutableStateOf<Int?>(null) }
     var showNextScenePicker by remember { mutableStateOf(false) }
     var choicePickerIdx by remember { mutableStateOf<Int?>(null) }
+    var inputScenePickerRole by remember { mutableStateOf<String?>(null) }
 
     val parsedNum = sceneNumberInput.trim().toIntOrNull() ?: initialScene.sceneNumber
     val isDuplicateNumber = parsedNum > 0 && story.scenes.any { it.id != initialScene.id && it.sceneNumber == parsedNum }
@@ -163,11 +195,18 @@ fun SceneEditorScreen(
             speakerColorOverrideHex = speakerColorOverrideHex,
             backgroundId = backgroundId,
             backgroundAnim = bgAnim,
+            backgroundFitMode = bgFitMode,
+            slideEffect = slideEffect,
+            soundEffect = soundEffect,
             musicId = musicId,
             musicPlayMode = MusicPlayMode.LOOP,
             onceMusicId = onceMusicId,
             showStats = showStats,
             charactersOnStage = stage,
+            itemsOnStage = itemsStage,
+            grantItemIds = grantItemIds.distinct(),
+            removeItemIds = removeItemIds.distinct(),
+            inputConfig = inputConfig,
             choices = choices,
             nextSceneId = nextSceneId,
             entryStatEffects = emptyMap(),
@@ -221,6 +260,16 @@ fun SceneEditorScreen(
                         )
                     }
                     IconButton(
+                        onClick = { onDuplicate(initialScene.id) },
+                        modifier = Modifier.testTag("scene_editor_duplicate")
+                    ) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = "Скопировать сцену",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
                         onClick = { onDelete(initialScene.id) },
                         modifier = Modifier.testTag("scene_editor_delete")
                     ) {
@@ -257,6 +306,147 @@ fun SceneEditorScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 0. Quick Live Slide Preview Card
+            item {
+                val previewBgKey = story.backgrounds.firstOrNull { it.id == backgroundId }?.assetKey ?: story.coverKey
+                val previewShake = remember { Animatable(0f) }
+                val previewFlash = remember { Animatable(0f) }
+
+                LaunchedEffect(effectReplayTick, slideEffect) {
+                    if (effectReplayTick == 0) return@LaunchedEffect
+                    when (slideEffect) {
+                        SlideEffect.SHAKE -> {
+                            listOf(-12f, 12f, -8f, 8f, -4f, 0f).forEach { target ->
+                                previewShake.animateTo(target, tween(45))
+                            }
+                        }
+                        SlideEffect.FLASH -> {
+                            previewFlash.snapTo(0.85f)
+                            previewFlash.animateTo(0f, tween(520))
+                        }
+                        else -> Unit
+                    }
+                }
+
+                EditorCard(title = "Быстрый предпросмотр слайда") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF0E0B1A))
+                            .offset { IntOffset(previewShake.value.roundToInt(), 0) }
+                    ) {
+                        StoryImage(
+                            assetKey = previewBgKey,
+                            kind = AssetKind.BACKGROUND,
+                            mediaStore = mediaStore,
+                            contentDescription = "Предпросмотр фона",
+                            contentScale = if (bgFitMode == BackgroundFitMode.FIT_WIDTH) ContentScale.FillWidth else ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        // Mini characters
+                        stage.forEach { placement ->
+                            val ch = story.characters.firstOrNull { it.id == placement.characterId } ?: return@forEach
+                            val img = ch.resolveImage(placement.imageId) ?: return@forEach
+                            val align = when (placement.position) {
+                                CharacterPosition.LEFT -> Alignment.BottomStart
+                                CharacterPosition.CENTER -> Alignment.BottomCenter
+                                CharacterPosition.RIGHT -> Alignment.BottomEnd
+                            }
+                            CharacterSpriteImage(
+                                imageItem = img,
+                                characterName = ch.name,
+                                mediaStore = mediaStore,
+                                modifier = Modifier
+                                    .align(align)
+                                    .fillMaxWidth(0.4f)
+                                    .height(132.dp)
+                                    .padding(horizontal = 4.dp)
+                            )
+                        }
+                        // Mini items
+                        itemsStage.forEach { placement ->
+                            val item = story.items.firstOrNull { it.id == placement.itemId } ?: return@forEach
+                            if (item.imageKey.isBlank()) return@forEach
+                            val align = when (placement.position) {
+                                CharacterPosition.LEFT -> Alignment.CenterStart
+                                CharacterPosition.CENTER -> Alignment.Center
+                                CharacterPosition.RIGHT -> Alignment.CenterEnd
+                            }
+                            StoryImage(
+                                assetKey = item.imageKey,
+                                kind = AssetKind.ITEM,
+                                mediaStore = mediaStore,
+                                contentDescription = item.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .align(align)
+                                    .size(60.dp)
+                                    .padding(4.dp)
+                            )
+                        }
+                        // Effect overlay
+                        val tintColor = when (slideEffect) {
+                            SlideEffect.DIM -> Color.Black.copy(alpha = 0.42f)
+                            SlideEffect.DAY_TINT -> Color(0x28FFE49B)
+                            SlideEffect.NIGHT_TINT -> Color(0x5212224A)
+                            else -> Color.Transparent
+                        }
+                        if (tintColor != Color.Transparent) {
+                            Box(modifier = Modifier.fillMaxSize().background(tintColor))
+                        }
+                        if (previewFlash.value > 0.01f) {
+                            Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = previewFlash.value)))
+                        }
+                        // Mini dialogue box
+                        val parsedPrev = remember(textFieldValue.text, textSpans) {
+                            parseHyperlinksForDisplay(textFieldValue.text, textSpans)
+                        }
+                        val styledPrev = remember(parsedPrev) {
+                            buildRichAnnotatedString(parsedPrev.plainText, parsedPrev.spans, links = parsedPrev.links)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = styledPrev.ifEmpty { androidx.compose.ui.text.AnnotatedString("Текст сцены…") },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                effectReplayTick++
+                                onPreviewSfx(soundEffect)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("test_effect_sfx_button")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Тест эффекта и звука", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+
             // 1. Unique ID, Title & Dialogue Text + Variables
             item {
                 EditorCard(title = "Текст, номер сцены и говорящий") {
@@ -483,7 +673,43 @@ fun SceneEditorScreen(
                                 )
                             }
                         )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val cur = textFieldValue.text
+                                    val insertPos = selStart.coerceIn(0, cur.length)
+                                    val endPos = selEnd.coerceIn(insertPos, cur.length)
+                                    val (updated, newCursor) = if (endPos > insertPos) {
+                                        val selectedText = cur.substring(insertPos, endPos)
+                                        val tpl = "[https://|$selectedText]"
+                                        val next = cur.replaceRange(insertPos, endPos, tpl)
+                                        next to (insertPos + "[https://".length)
+                                    } else {
+                                        val tpl = "[https://example.com|текст ссылки]"
+                                        val next = cur.replaceRange(insertPos, insertPos, tpl)
+                                        next to (insertPos + 1)
+                                    }
+                                    textSpans = adjustSpansForTextEdit(cur, updated, textSpans)
+                                    textFieldValue = TextFieldValue(updated, TextRange(newCursor))
+                                },
+                                modifier = Modifier.testTag("rich_link_button")
+                            ) {
+                                Text(
+                                    text = "🔗",
+                                    fontSize = 18.sp
+                                )
+                            }
+                        }
                     }
+                    Text(
+                        text = "Ссылка: [https://адрес|отображаемый текст] — нажмите 🔗 для вставки шаблона.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
@@ -574,10 +800,10 @@ fun SceneEditorScreen(
                         }
                     }
 
-                    if (story.stats.isNotEmpty()) {
+                    if (story.stats.isNotEmpty() || story.items.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Вставить переменную показателя в текст:",
+                            text = "Вставить переменную (показатель или вещь) в текст:",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -602,6 +828,26 @@ fun SceneEditorScreen(
                                         text = "$token (${st.name})",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            story.items.forEach { item ->
+                                val token = "\$${item.effectiveVarName()}"
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    modifier = Modifier.clickable {
+                                        val cur = textFieldValue.text
+                                        val inserted = if (cur.isEmpty() || cur.endsWith(" ")) "$cur$token" else "$cur $token"
+                                        textSpans = adjustSpansForTextEdit(cur, inserted, textSpans)
+                                        textFieldValue = TextFieldValue(inserted, TextRange(inserted.length))
+                                    }
+                                ) {
+                                    Text(
+                                        text = "$token (${item.name})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                                     )
                                 }
@@ -660,6 +906,23 @@ fun SceneEditorScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
+                        text = "Масштабирование фона:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BackgroundFitMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = bgFitMode == mode,
+                                onClick = { bgFitMode = mode },
+                                label = { Text(mode.labelRu) },
+                                modifier = Modifier.testTag("bg_fit_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
                         text = "Анимация показа фона:",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -674,6 +937,48 @@ fun SceneEditorScreen(
                                 selected = bgAnim == anim,
                                 onClick = { bgAnim = anim },
                                 label = { Text(anim.labelRu) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("Мини-эффект поверх слайда:", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SlideEffect.entries.forEach { eff ->
+                            FilterChip(
+                                selected = slideEffect == eff,
+                                onClick = {
+                                    slideEffect = eff
+                                    effectReplayTick++
+                                },
+                                label = { Text(eff.labelRu) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
+                        Text("Короткий звуковой эффект (SFX):", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SoundEffect.entries.forEach { sfx ->
+                            FilterChip(
+                                selected = soundEffect == sfx,
+                                onClick = {
+                                    soundEffect = sfx
+                                    onPreviewSfx(sfx)
+                                },
+                                label = { Text(sfx.labelRu) }
                             )
                         }
                     }
@@ -922,6 +1227,166 @@ fun SceneEditorScreen(
                 }
             }
 
+            // 4b. Items on Slide
+            item {
+                EditorCard(title = "Вещи на слайде") {
+                    if (story.items.isEmpty()) {
+                        Text(
+                            text = "Сначала добавьте вещи во вкладке «Вещи».",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = "Выберите вещи, которые должны появиться на этом слайде.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            story.items.forEach { item ->
+                                val onSlide = itemsStage.any { it.itemId == item.id }
+                                FilterChip(
+                                    selected = onSlide,
+                                    onClick = {
+                                        itemsStage = if (onSlide) {
+                                            itemsStage.filterNot { it.itemId == item.id }
+                                        } else {
+                                            itemsStage + StageItem(
+                                                itemId = item.id,
+                                                position = CharacterPosition.CENTER,
+                                                animation = CharacterAnimation.FADE
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text(item.name) }
+                                )
+                            }
+                        }
+                        itemsStage.forEachIndexed { index, placement ->
+                            val item = story.items.firstOrNull { it.id == placement.itemId } ?: return@forEachIndexed
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (item.imageKey.isNotBlank()) {
+                                            StoryImage(
+                                                assetKey = item.imageKey,
+                                                kind = AssetKind.ITEM,
+                                                mediaStore = mediaStore,
+                                                contentDescription = item.name,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                            Text(
+                                                text = "\$${item.effectiveVarName()}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                        IconButton(onClick = { itemsStage = itemsStage.filterNot { it.itemId == item.id } }) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Убрать вещь", tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Позиция:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        CharacterPosition.entries.forEach { pos ->
+                                            FilterChip(
+                                                selected = placement.position == pos,
+                                                onClick = {
+                                                    itemsStage = itemsStage.toMutableList().also {
+                                                        it[index] = placement.copy(position = pos)
+                                                    }
+                                                },
+                                                label = { Text(pos.labelRu) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text("Анимация вещи:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        CharacterAnimation.entries.forEach { anim ->
+                                            FilterChip(
+                                                selected = placement.animation == anim,
+                                                onClick = {
+                                                    itemsStage = itemsStage.toMutableList().also {
+                                                        it[index] = placement.copy(animation = anim)
+                                                    }
+                                                },
+                                                label = { Text(anim.labelRu) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Скрытно выдать вещи в инвентарь при входе в сцену:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            story.items.forEach { item ->
+                                val granted = item.id in grantItemIds
+                                FilterChip(
+                                    selected = granted,
+                                    onClick = {
+                                        grantItemIds = if (granted) grantItemIds - item.id else grantItemIds + item.id
+                                    },
+                                    label = { Text("+ ${item.name}") }
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Забрать вещи из инвентаря при входе в сцену:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            story.items.forEach { item ->
+                                val removed = item.id in removeItemIds
+                                FilterChip(
+                                    selected = removed,
+                                    onClick = {
+                                        removeItemIds = if (removed) removeItemIds - item.id else removeItemIds + item.id
+                                    },
+                                    label = { Text("− ${item.name}") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 5. Manual Indicator Values + Predecessor Hints
             if (story.stats.isNotEmpty()) {
                 item {
@@ -1115,6 +1580,262 @@ fun SceneEditorScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
+
+                                // Conditional visibility builder
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = "Условие показа кнопки:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ChoiceConditionType.entries.forEach { cType ->
+                                        FilterChip(
+                                            selected = ch.condition.type == cType,
+                                            onClick = {
+                                                choices = choices.toMutableList().also {
+                                                    it[idx] = ch.copy(condition = ch.condition.copy(type = cType))
+                                                }
+                                            },
+                                            label = { Text(cType.labelRu) }
+                                        )
+                                    }
+                                }
+                                if (ch.condition.type != ChoiceConditionType.NONE) {
+                                    val needsItem = ch.condition.type == ChoiceConditionType.HAS_ITEM || ch.condition.type == ChoiceConditionType.NO_ITEM
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = if (needsItem) "Выберите вещь:" else "Выберите показатель или вещь:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (!needsItem) {
+                                            story.stats.forEach { st ->
+                                                val v = st.effectiveVarName()
+                                                val sel = ch.condition.targetVar == st.id || ch.condition.targetVar.equals(v, ignoreCase = true)
+                                                FilterChip(
+                                                    selected = sel,
+                                                    onClick = {
+                                                        choices = choices.toMutableList().also {
+                                                            it[idx] = ch.copy(condition = ch.condition.copy(targetVar = v))
+                                                        }
+                                                    },
+                                                    label = { Text("\$$v (${st.name})") }
+                                                )
+                                            }
+                                        }
+                                        story.items.forEach { item ->
+                                            val v = item.effectiveVarName()
+                                            val sel = ch.condition.targetVar == item.id || ch.condition.targetVar.equals(v, ignoreCase = true)
+                                            FilterChip(
+                                                selected = sel,
+                                                onClick = {
+                                                    choices = choices.toMutableList().also {
+                                                        it[idx] = ch.copy(condition = ch.condition.copy(targetVar = v))
+                                                    }
+                                                },
+                                                label = { Text("\$$v (${item.name})") }
+                                            )
+                                        }
+                                    }
+                                    if (!needsItem) {
+                                        Spacer(Modifier.height(6.dp))
+                                        OutlinedTextField(
+                                            value = ch.condition.value,
+                                            onValueChange = { valStr ->
+                                                choices = choices.toMutableList().also {
+                                                    it[idx] = ch.copy(condition = ch.condition.copy(value = valStr.take(60)))
+                                                }
+                                            },
+                                            label = { Text("Значение для сравнения (напр. 50 или Алиса)") },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    val condBadge = ch.condition.formatLabel(story)
+                                    if (condBadge.isNotBlank()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Правило: $condBadge",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.tertiary
+                                        )
+                                    }
+                                }
+
+                                // Grant / remove items on choice tap
+                                if (story.items.isNotEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(
+                                        text = "При нажатии выдать (+) / забрать (−) вещь:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        story.items.forEach { item ->
+                                            val isGrant = item.id in ch.grantItemIds
+                                            FilterChip(
+                                                selected = isGrant,
+                                                onClick = {
+                                                    val next = if (isGrant) ch.grantItemIds - item.id else ch.grantItemIds + item.id
+                                                    choices = choices.toMutableList().also {
+                                                        it[idx] = ch.copy(grantItemIds = next)
+                                                    }
+                                                },
+                                                label = { Text("+ ${item.name}") }
+                                            )
+                                        }
+                                        story.items.forEach { item ->
+                                            val isRem = item.id in ch.removeItemIds
+                                            FilterChip(
+                                                selected = isRem,
+                                                onClick = {
+                                                    val next = if (isRem) ch.removeItemIds - item.id else ch.removeItemIds + item.id
+                                                    choices = choices.toMutableList().also {
+                                                        it[idx] = ch.copy(removeItemIds = next)
+                                                    }
+                                                },
+                                                label = { Text("− ${item.name}") }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7. Interactive User Text Input (Assign or Compare Variable)
+            item {
+                EditorCard(title = "Ввод текста пользователем") {
+                    Text(
+                        text = "Позволяет игроку ввести текст или число на слайде, записать его в переменную или сравнить и перейти на нужную ветку.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SlideInputMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = inputConfig.mode == mode,
+                                onClick = { inputConfig = inputConfig.copy(mode = mode) },
+                                label = { Text(mode.labelRu) },
+                                modifier = Modifier.testTag("slide_input_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    if (inputConfig.mode != SlideInputMode.NONE) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = inputConfig.prompt,
+                            onValueChange = { inputConfig = inputConfig.copy(prompt = it.take(120)) },
+                            label = { Text("Подсказка в поле ввода") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = inputConfig.buttonText,
+                            onValueChange = { inputConfig = inputConfig.copy(buttonText = it.take(40)) },
+                            label = { Text("Текст кнопки подтверждения") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Только числа (цифровая клавиатура)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = inputConfig.numericOnly,
+                                onCheckedChange = { inputConfig = inputConfig.copy(numericOnly = it) }
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Целевая переменная:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        if (story.stats.isEmpty()) {
+                            Text(
+                                text = "Добавьте показатели во вкладке «Интерфейс», чтобы привязать переменную.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                story.stats.forEach { st ->
+                                    val varToken = st.effectiveVarName()
+                                    val isSel = inputConfig.targetVarName == st.id || inputConfig.targetVarName.equals(varToken, ignoreCase = true)
+                                    FilterChip(
+                                        selected = isSel,
+                                        onClick = { inputConfig = inputConfig.copy(targetVarName = st.id) },
+                                        label = { Text("\$$varToken (${st.name})") }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        val sceneLabel: (String) -> String = { id ->
+                            story.scenes.firstOrNull { it.id == id }?.let { "#${it.sceneNumber} ${it.title}" } ?: "Не выбрана"
+                        }
+                        if (inputConfig.mode == SlideInputMode.ASSIGN_VARIABLE) {
+                            Text("Сцена после ввода:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = { inputScenePickerRole = "next" },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(sceneLabel(inputConfig.nextSceneId), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            }
+                        } else {
+                            val branches = listOf(
+                                "equal" to ("Если равно (==)" to inputConfig.onEqualSceneId),
+                                "greater" to ("Если больше (>)" to inputConfig.onGreaterSceneId),
+                                "less" to ("Если меньше (<)" to inputConfig.onLessSceneId),
+                                "other" to ("Иначе / не совпало" to inputConfig.onOtherSceneId)
+                            )
+                            branches.forEach { (role, pair) ->
+                                val (labelText, targetId) = pair
+                                Text(labelText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(3.dp))
+                                OutlinedButton(
+                                    onClick = { inputScenePickerRole = role },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(sceneLabel(targetId), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                }
+                                Spacer(Modifier.height(6.dp))
                             }
                         }
                     }
@@ -1181,6 +1902,34 @@ fun SceneEditorScreen(
         } else {
             choicePickerIdx = null
         }
+    }
+
+    inputScenePickerRole?.let { role ->
+        val (dialogTitle, curId) = when (role) {
+            "next" -> "Сцена после ввода" to inputConfig.nextSceneId
+            "equal" -> "Если равно (==)" to inputConfig.onEqualSceneId
+            "greater" -> "Если больше (>)" to inputConfig.onGreaterSceneId
+            "less" -> "Если меньше (<)" to inputConfig.onLessSceneId
+            else -> "Иначе / не совпало" to inputConfig.onOtherSceneId
+        }
+        ScenePickerDialog(
+            title = dialogTitle,
+            scenes = story.scenes.filterNot { it.id == initialScene.id },
+            selectedSceneId = curId,
+            allowNone = true,
+            noneLabel = "Не выбрана",
+            onSelect = { chosenId ->
+                inputConfig = when (role) {
+                    "next" -> inputConfig.copy(nextSceneId = chosenId)
+                    "equal" -> inputConfig.copy(onEqualSceneId = chosenId)
+                    "greater" -> inputConfig.copy(onGreaterSceneId = chosenId)
+                    "less" -> inputConfig.copy(onLessSceneId = chosenId)
+                    else -> inputConfig.copy(onOtherSceneId = chosenId)
+                }
+                inputScenePickerRole = null
+            },
+            onDismiss = { inputScenePickerRole = null }
+        )
     }
 }
 

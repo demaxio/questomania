@@ -1,8 +1,10 @@
 package com.example.data
 
 import com.example.model.SceneNode
+import com.example.model.SlideInputMode
 import com.example.model.StatDef
 import com.example.model.StatType
+import com.example.model.StoryItem
 import com.example.model.StoryProject
 import kotlin.math.abs
 
@@ -29,24 +31,58 @@ fun nextUniqueSceneNumber(scenes: List<SceneNode>): Int {
     return (maxNum + 1).coerceAtLeast(1)
 }
 
+fun normalizeVarToken(raw: String): String =
+    raw.trim().removePrefix("$").replace(Regex("[^a-zA-Z0-9_а-яА-ЯёЁ]"), "_")
+
 /**
- * Replaces $varName and ${varName} tokens in text with live indicator values.
+ * Checks whether [candidateVar] collides (case-insensitively) with any existing stat
+ * or item variable inside [story]. Returns a human-readable Russian owner label or null.
+ */
+fun findDuplicateVarOwner(
+    story: StoryProject,
+    candidateVar: String,
+    excludeStatId: String? = null,
+    excludeItemId: String? = null
+): String? {
+    val norm = normalizeVarToken(candidateVar).lowercase()
+    if (norm.isBlank()) return null
+    story.stats.firstOrNull { st ->
+        st.id != excludeStatId && normalizeVarToken(st.effectiveVarName()).lowercase() == norm
+    }?.let { return "показатель «${it.name.ifBlank { it.effectiveVarName() }}»" }
+    story.items.firstOrNull { item ->
+        item.id != excludeItemId && normalizeVarToken(item.effectiveVarName()).lowercase() == norm
+    }?.let { return "вещь «${it.name.ifBlank { it.effectiveVarName() }}»" }
+    return null
+}
+
+/**
+ * Replaces $varName and ${varName} tokens in text with live indicator or item values.
  */
 fun interpolateVariables(
     rawText: String,
     stats: List<StatDef>,
     numericValues: Map<String, Int>,
-    textValues: Map<String, String>
+    textValues: Map<String, String>,
+    items: List<StoryItem> = emptyList()
 ): String {
-    if (!rawText.contains('$') || stats.isEmpty()) return rawText
+    if (!rawText.contains('$') || (stats.isEmpty() && items.isEmpty())) return rawText
     var result = rawText
-    // Replace longer variable names first to avoid prefix collisions (e.g. $hp vs $hp_max)
-    stats.sortedByDescending { it.effectiveVarName().length }.forEach { st ->
-        val token = st.effectiveVarName()
-        val displayVal = when (st.statType) {
-            StatType.TEXT -> textValues[st.id] ?: st.initialTextValue
-            StatType.NUMBER -> (numericValues[st.id] ?: st.initialValue).toString()
+    val replacements = buildList {
+        stats.forEach { st ->
+            val token = st.effectiveVarName()
+            val displayVal = when (st.statType) {
+                StatType.TEXT -> textValues[st.id] ?: st.initialTextValue
+                StatType.NUMBER -> (numericValues[st.id] ?: st.initialValue).toString()
+            }
+            add(token to displayVal)
         }
+        items.forEach { item ->
+            val token = item.effectiveVarName()
+            add(token to item.name)
+        }
+    }.sortedByDescending { it.first.length }
+
+    replacements.forEach { (token, displayVal) ->
         result = result.replace("\${$token}", displayVal)
         result = result.replace(Regex("\\$${Regex.escape(token)}(?![a-zA-Z0-9_а-яА-ЯёЁ])"), Regex.escapeReplacement(displayVal))
     }
@@ -72,11 +108,18 @@ fun computePredecessorStatHints(
     val scenes = ensureUniqueSceneNumbers(story.scenes)
     val byId = scenes.associateBy { it.id }
 
-    // Direct predecessors leading to targetSceneId (via nextSceneId or any choice)
+    // Direct predecessors leading to targetSceneId (via nextSceneId, choices, or inputConfig)
     val predecessors = scenes.filter { sc ->
         sc.id != targetSceneId && (
             sc.nextSceneId == targetSceneId ||
-                sc.choices.any { it.targetSceneId == targetSceneId }
+                sc.choices.any { it.targetSceneId == targetSceneId } ||
+                (sc.inputConfig.mode != SlideInputMode.NONE && (
+                    sc.inputConfig.nextSceneId == targetSceneId ||
+                        sc.inputConfig.onEqualSceneId == targetSceneId ||
+                        sc.inputConfig.onGreaterSceneId == targetSceneId ||
+                        sc.inputConfig.onLessSceneId == targetSceneId ||
+                        sc.inputConfig.onOtherSceneId == targetSceneId
+                    ))
             )
     }
     if (predecessors.isEmpty()) return emptyList()

@@ -4,11 +4,14 @@ import android.content.Context
 import com.example.R
 import com.example.model.AssetKind
 import com.example.model.BackgroundAnimation
+import com.example.model.BackgroundFitMode
 import com.example.model.CharacterAnimation
 import com.example.model.CharacterDef
 import com.example.model.CharacterFitMode
 import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
+import com.example.model.ChoiceCondition
+import com.example.model.ChoiceConditionType
 import com.example.model.CloudSaveSlot
 import com.example.model.CropPreset
 import com.example.model.DialogueChoice
@@ -18,10 +21,16 @@ import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
 import com.example.model.RichTextSpan
 import com.example.model.SceneNode
+import com.example.model.SlideEffect
+import com.example.model.SlideInputConfig
+import com.example.model.SlideInputMode
+import com.example.model.SoundEffect
 import com.example.model.SpeakerNameMode
 import com.example.model.StageCharacter
+import com.example.model.StageItem
 import com.example.model.StatDef
 import com.example.model.StatType
+import com.example.model.StoryItem
 import com.example.model.StoryProject
 import com.example.model.ZeroBgStyle
 import com.example.model.ZeroScenesConfig
@@ -131,6 +140,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 ),
                 stats = story.stats.take(20),
                 characters = story.characters.take(60),
+                items = story.items.take(80),
                 backgrounds = story.backgrounds.take(80),
                 audioTracks = story.audioTracks.take(60),
                 customFonts = story.customFonts.take(30),
@@ -193,6 +203,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 scenePreview = slot.scenePreview.trim().take(240),
                 statValues = slot.statValues.entries.take(25).associate { it.key to it.value },
                 statTextValues = slot.statTextValues.entries.take(25).associate { it.key to it.value.take(160) },
+                collectedItemIds = slot.collectedItemIds.distinct().take(100),
                 visitedSceneIds = slot.visitedSceneIds.take(500)
             )
 
@@ -205,6 +216,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 "scenePreview" to normalized.scenePreview,
                 "statValues" to normalized.statValues.mapValues { it.value.toLong() },
                 "statTextValues" to normalized.statTextValues,
+                "collectedItemIds" to normalized.collectedItemIds,
                 "visitedSceneIds" to normalized.visitedSceneIds,
                 "autoSave" to normalized.autoSave,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -270,10 +282,30 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             "continueEnabled" to s.zeroScenes.continueEnabled,
             "helpEnabled" to s.zeroScenes.helpEnabled,
             "helpTitle" to s.zeroScenes.helpTitle.take(60),
-            "helpText" to s.zeroScenes.helpText.take(2000),
+            "helpText" to s.zeroScenes.helpText.take(3000),
+            "helpTextSpans" to s.zeroScenes.helpTextSpans.map { sp ->
+                mapOf(
+                    "start" to sp.start.toLong(),
+                    "end" to sp.end.toLong(),
+                    "bold" to sp.bold,
+                    "italic" to sp.italic,
+                    "underline" to sp.underline,
+                    "colorHex" to sp.colorHex
+                )
+            },
             "authorsEnabled" to s.zeroScenes.authorsEnabled,
             "authorsTitle" to s.zeroScenes.authorsTitle.take(60),
-            "authorsText" to s.zeroScenes.authorsText.take(2000)
+            "authorsText" to s.zeroScenes.authorsText.take(3000),
+            "authorsTextSpans" to s.zeroScenes.authorsTextSpans.map { sp ->
+                mapOf(
+                    "start" to sp.start.toLong(),
+                    "end" to sp.end.toLong(),
+                    "bold" to sp.bold,
+                    "italic" to sp.italic,
+                    "underline" to sp.underline,
+                    "colorHex" to sp.colorHex
+                )
+            }
         ),
         "fontConfig" to mapOf(
             "menuTitleFontId" to s.fontConfig.menuTitleFontId,
@@ -324,6 +356,21 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 }
             )
         },
+        "items" to s.items.map { it ->
+            mapOf(
+                "id" to it.id,
+                "name" to it.name.take(60),
+                "description" to it.description.take(280),
+                "varName" to it.effectiveVarName(),
+                "imageKey" to it.imageKey,
+                "fitMode" to it.fitMode.name,
+                "cropPreset" to it.cropPreset.name,
+                "cropZoom" to it.cropZoom.toDouble(),
+                "cropOffsetX" to it.cropOffsetX.toDouble(),
+                "cropOffsetY" to it.cropOffsetY.toDouble(),
+                "fadeBottom" to it.fadeBottom
+            )
+        },
         "backgrounds" to s.backgrounds.map { m ->
             mapOf(
                 "id" to m.id,
@@ -362,7 +409,10 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 },
                 "slideFontId" to sc.slideFontId,
                 "backgroundId" to sc.backgroundId,
+                "backgroundFitMode" to sc.backgroundFitMode.name,
                 "backgroundAnim" to sc.backgroundAnim.name,
+                "slideEffect" to sc.slideEffect.name,
+                "soundEffect" to sc.soundEffect.name,
                 "musicId" to sc.musicId,
                 "musicPlayMode" to sc.musicPlayMode.name,
                 "onceMusicId" to sc.onceMusicId,
@@ -376,6 +426,27 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                         "activeSpeaker" to st.activeSpeaker
                     )
                 },
+                "itemsOnStage" to sc.itemsOnStage.map { st ->
+                    mapOf(
+                        "itemId" to st.itemId,
+                        "position" to st.position.name,
+                        "animation" to st.animation.name
+                    )
+                },
+                "grantItemIds" to sc.grantItemIds.distinct(),
+                "removeItemIds" to sc.removeItemIds.distinct(),
+                "inputConfig" to mapOf(
+                    "mode" to sc.inputConfig.mode.name,
+                    "prompt" to sc.inputConfig.prompt.take(120),
+                    "buttonText" to sc.inputConfig.buttonText.take(40),
+                    "targetVarName" to sc.inputConfig.targetVarName.take(48),
+                    "numericOnly" to sc.inputConfig.numericOnly,
+                    "nextSceneId" to sc.inputConfig.nextSceneId,
+                    "onEqualSceneId" to sc.inputConfig.onEqualSceneId,
+                    "onGreaterSceneId" to sc.inputConfig.onGreaterSceneId,
+                    "onLessSceneId" to sc.inputConfig.onLessSceneId,
+                    "onOtherSceneId" to sc.inputConfig.onOtherSceneId
+                ),
                 "choices" to sc.choices.map { ch ->
                     mapOf(
                         "id" to ch.id,
@@ -383,7 +454,14 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                         "targetSceneId" to ch.targetSceneId,
                         "statEffects" to ch.statEffects.mapValues { it.value.toLong() },
                         "statSetValues" to ch.statSetValues,
-                        "badgeText" to ch.badgeText
+                        "badgeText" to ch.badgeText,
+                        "condition" to mapOf(
+                            "type" to ch.condition.type.name,
+                            "targetVar" to ch.condition.targetVar,
+                            "value" to ch.condition.value
+                        ),
+                        "grantItemIds" to ch.grantItemIds.distinct(),
+                        "removeItemIds" to ch.removeItemIds.distinct()
                     )
                 },
                 "nextSceneId" to sc.nextSceneId,
@@ -409,6 +487,19 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             dialogueBoxOpacity = ((hudMap["dialogueBoxOpacity"] as? Number)?.toFloat() ?: 0.9f).coerceIn(0.4f, 1.0f)
         )
 
+        fun parseSpans(raw: Any?): List<RichTextSpan> =
+            (raw as? List<*>)?.mapNotNull { spItem ->
+                val sm = spItem as? Map<String, Any?> ?: return@mapNotNull null
+                RichTextSpan(
+                    start = (sm["start"] as? Number)?.toInt() ?: 0,
+                    end = (sm["end"] as? Number)?.toInt() ?: 0,
+                    bold = sm["bold"] as? Boolean ?: false,
+                    italic = sm["italic"] as? Boolean ?: false,
+                    underline = sm["underline"] as? Boolean ?: false,
+                    colorHex = sm["colorHex"] as? String ?: ""
+                )
+            } ?: emptyList()
+
         val zeroMap = data["zeroScenes"] as? Map<String, Any?>
         val zeroScenes = if (zeroMap != null) {
             ZeroScenesConfig(
@@ -418,11 +509,13 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 newGameEnabled = zeroMap["newGameEnabled"] as? Boolean ?: true,
                 continueEnabled = zeroMap["continueEnabled"] as? Boolean ?: true,
                 helpEnabled = zeroMap["helpEnabled"] as? Boolean ?: true,
-                helpTitle = zeroMap["helpTitle"] as? String ?: "Помощь",
+                helpTitle = zeroMap["helpTitle"] as? String ?: "Страница 1",
                 helpText = zeroMap["helpText"] as? String ?: "",
+                helpTextSpans = parseSpans(zeroMap["helpTextSpans"]),
                 authorsEnabled = zeroMap["authorsEnabled"] as? Boolean ?: true,
-                authorsTitle = zeroMap["authorsTitle"] as? String ?: "Авторы",
-                authorsText = zeroMap["authorsText"] as? String ?: ""
+                authorsTitle = zeroMap["authorsTitle"] as? String ?: "Страница 2",
+                authorsText = zeroMap["authorsText"] as? String ?: "",
+                authorsTextSpans = parseSpans(zeroMap["authorsTextSpans"])
             )
         } else ZeroScenesConfig()
 
@@ -479,6 +572,24 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             )
         } ?: emptyList()
 
+        val items = (data["items"] as? List<*>)?.mapNotNull { item ->
+            val m = item as? Map<String, Any?> ?: return@mapNotNull null
+            val iid = m["id"] as? String ?: return@mapNotNull null
+            StoryItem(
+                id = iid,
+                name = m["name"] as? String ?: "Вещь",
+                description = m["description"] as? String ?: "",
+                varName = m["varName"] as? String ?: "",
+                imageKey = m["imageKey"] as? String ?: "",
+                fitMode = CharacterFitMode.fromRaw(m["fitMode"] as? String),
+                cropPreset = CropPreset.fromRaw(m["cropPreset"] as? String),
+                cropZoom = ((m["cropZoom"] as? Number)?.toFloat() ?: 1f).coerceIn(1f, 3f),
+                cropOffsetX = ((m["cropOffsetX"] as? Number)?.toFloat() ?: 0f).coerceIn(-1f, 1f),
+                cropOffsetY = ((m["cropOffsetY"] as? Number)?.toFloat() ?: 0f).coerceIn(-1f, 1f),
+                fadeBottom = m["fadeBottom"] as? Boolean ?: false
+            )
+        } ?: emptyList()
+
         fun parseAssets(rawList: Any?, fallbackKind: AssetKind): List<MediaAsset> =
             (rawList as? List<*>)?.mapNotNull { item ->
                 val m = item as? Map<String, Any?> ?: return@mapNotNull null
@@ -515,13 +626,26 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                     val v = e.value as? String ?: return@mapNotNull null
                     k to v
                 }?.toMap() ?: emptyMap()
+                val condMap = cm["condition"] as? Map<*, *>
+                val condition = if (condMap != null) {
+                    ChoiceCondition(
+                        type = ChoiceConditionType.fromRaw(condMap["type"] as? String),
+                        targetVar = condMap["targetVar"] as? String ?: "",
+                        value = condMap["value"] as? String ?: ""
+                    )
+                } else ChoiceCondition()
+                val grantItems = (cm["grantItemIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                val removeItems = (cm["removeItemIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
                 DialogueChoice(
                     id = cm["id"] as? String ?: return@mapNotNull null,
                     text = cm["text"] as? String ?: "",
                     targetSceneId = cm["targetSceneId"] as? String ?: "",
                     statEffects = eff,
                     statSetValues = setVals,
-                    badgeText = cm["badgeText"] as? String ?: ""
+                    badgeText = cm["badgeText"] as? String ?: "",
+                    condition = condition,
+                    grantItemIds = grantItems,
+                    removeItemIds = removeItems
                 )
             } ?: emptyList()
 
@@ -549,6 +673,31 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 )
             } ?: emptyList()
 
+            val stageItems = (m["itemsOnStage"] as? List<*>)?.mapNotNull { sItem ->
+                val sm = sItem as? Map<String, Any?> ?: return@mapNotNull null
+                StageItem(
+                    itemId = sm["itemId"] as? String ?: return@mapNotNull null,
+                    position = CharacterPosition.fromRaw(sm["position"] as? String),
+                    animation = CharacterAnimation.fromRaw(sm["animation"] as? String)
+                )
+            } ?: emptyList()
+
+            val inpMap = m["inputConfig"] as? Map<String, Any?>
+            val inputConfig = if (inpMap != null) {
+                SlideInputConfig(
+                    mode = SlideInputMode.fromRaw(inpMap["mode"] as? String),
+                    prompt = inpMap["prompt"] as? String ?: "",
+                    buttonText = inpMap["buttonText"] as? String ?: "Ответить",
+                    targetVarName = inpMap["targetVarName"] as? String ?: "",
+                    numericOnly = inpMap["numericOnly"] as? Boolean ?: false,
+                    nextSceneId = inpMap["nextSceneId"] as? String ?: "",
+                    onEqualSceneId = inpMap["onEqualSceneId"] as? String ?: "",
+                    onGreaterSceneId = inpMap["onGreaterSceneId"] as? String ?: "",
+                    onLessSceneId = inpMap["onLessSceneId"] as? String ?: "",
+                    onOtherSceneId = inpMap["onOtherSceneId"] as? String ?: ""
+                )
+            } else SlideInputConfig()
+
             SceneNode(
                 id = m["id"] as? String ?: return@mapNotNull null,
                 sceneNumber = (m["sceneNumber"] as? Number)?.toInt() ?: 0,
@@ -561,12 +710,19 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 textSpans = spans,
                 slideFontId = m["slideFontId"] as? String ?: "",
                 backgroundId = m["backgroundId"] as? String ?: "",
+                backgroundFitMode = BackgroundFitMode.fromRaw(m["backgroundFitMode"] as? String),
                 backgroundAnim = BackgroundAnimation.fromRaw(m["backgroundAnim"] as? String),
+                slideEffect = SlideEffect.fromRaw(m["slideEffect"] as? String),
+                soundEffect = SoundEffect.fromRaw(m["soundEffect"] as? String),
                 musicId = m["musicId"] as? String ?: "",
                 musicPlayMode = MusicPlayMode.fromRaw(m["musicPlayMode"] as? String),
                 onceMusicId = m["onceMusicId"] as? String ?: "",
                 showStats = m["showStats"] as? Boolean ?: true,
                 charactersOnStage = stage,
+                itemsOnStage = stageItems,
+                grantItemIds = (m["grantItemIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+                removeItemIds = (m["removeItemIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+                inputConfig = inputConfig,
                 choices = choices,
                 nextSceneId = m["nextSceneId"] as? String ?: "",
                 entryStatEffects = entryEffects,
@@ -590,6 +746,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             customFonts = parseAssets(data["customFonts"], AssetKind.FONT),
             stats = stats,
             characters = characters,
+            items = items,
             backgrounds = parseAssets(data["backgrounds"], AssetKind.BACKGROUND),
             audioTracks = parseAssets(data["audioTracks"], AssetKind.AUDIO),
             scenes = scenes,
@@ -612,6 +769,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             k to v
         }?.toMap() ?: emptyMap()
 
+        val collected = (data["collectedItemIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
         val visited = (data["visitedSceneIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
 
         return CloudSaveSlot(
@@ -625,6 +783,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
             scenePreview = data["scenePreview"] as? String ?: "",
             statValues = statMap,
             statTextValues = statTextMap,
+            collectedItemIds = collected,
             visitedSceneIds = visited,
             autoSave = data["autoSave"] as? Boolean ?: false,
             createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),

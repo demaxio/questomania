@@ -133,7 +133,8 @@ fun AnimatedStageBackground(
     sceneId: String,
     animation: BackgroundAnimation,
     mediaStore: MediaStoreManager,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fitMode: com.example.model.BackgroundFitMode = com.example.model.BackgroundFitMode.FILL
 ) {
     val enterAlpha = remember(sceneId, animation) { Animatable(if (animation == BackgroundAnimation.FADE) 0f else 1f) }
     val flashAlpha = remember(sceneId, animation) { Animatable(if (animation == BackgroundAnimation.FLASH) 0.85f else 0f) }
@@ -180,13 +181,22 @@ fun AnimatedStageBackground(
         else -> 0f
     }
 
-    Box(modifier = modifier.background(MaterialTheme.colorScheme.background)) {
+    val contentScale = if (fitMode == com.example.model.BackgroundFitMode.FIT_WIDTH) {
+        ContentScale.FillWidth
+    } else {
+        ContentScale.Crop
+    }
+
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
         StoryImage(
             assetKey = assetKey,
             kind = AssetKind.BACKGROUND,
             mediaStore = mediaStore,
             contentDescription = "Фон сцены",
-            contentScale = ContentScale.Crop,
+            contentScale = contentScale,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -215,7 +225,8 @@ fun CharacterSpriteImage(
     colorFilter: ColorFilter? = null,
     isActive: Boolean = true,
     dimOthers: Boolean = false,
-    accentColor: Color = Color(0xFFF4B860)
+    accentColor: Color = Color(0xFFF4B860),
+    assetKind: AssetKind = AssetKind.CHARACTER
 ) {
     val fadeMod = if (imageItem.fadeBottom) {
         Modifier
@@ -261,7 +272,7 @@ fun CharacterSpriteImage(
         Box(modifier = frameMod, contentAlignment = Alignment.BottomCenter) {
             StoryImage(
                 assetKey = imageItem.imageKey,
-                kind = AssetKind.CHARACTER,
+                kind = assetKind,
                 mediaStore = mediaStore,
                 contentDescription = characterName,
                 contentScale = scaleMode,
@@ -292,7 +303,8 @@ fun AnimatedCharacterSprite(
     isActive: Boolean,
     dimOthers: Boolean,
     mediaStore: MediaStoreManager,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    assetKind: AssetKind = AssetKind.CHARACTER
 ) {
     val assetKey = imageItem.imageKey
     val enterAlpha = remember(sceneId, assetKey, animation) {
@@ -393,6 +405,7 @@ fun AnimatedCharacterSprite(
             isActive = isActive,
             dimOthers = dimOthers,
             accentColor = accentColor,
+            assetKind = assetKind,
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(1f)

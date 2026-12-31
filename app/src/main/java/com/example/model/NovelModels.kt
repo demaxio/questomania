@@ -48,9 +48,105 @@ enum class BackgroundAnimation(val labelRu: String) {
 }
 
 @Keep
+enum class BackgroundFitMode(val labelRu: String) {
+    FILL("Заполнение"),
+    FIT_WIDTH("По ширине");
+
+    companion object {
+        fun fromRaw(raw: String?): BackgroundFitMode =
+            entries.firstOrNull { it.name == raw } ?: FILL
+    }
+}
+
+@Keep
+enum class SlideEffect(val labelRu: String) {
+    NONE("Нет"),
+    FLASH("Вспышка"),
+    SHAKE("Тряска"),
+    DIM("Затемнение"),
+    DAY_TINT("День"),
+    NIGHT_TINT("Ночь");
+
+    companion object {
+        fun fromRaw(raw: String?): SlideEffect =
+            entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
+@Keep
+enum class SoundEffect(val labelRu: String) {
+    NONE("Нет"),
+    DOOR_KNOCK("Стук в дверь"),
+    FOOTSTEPS("Шаги"),
+    CHIME("Колокольчик"),
+    WHOOSH("Шорох / ветер"),
+    HEARTBEAT("Сердцебиение"),
+    THUNDER("Гром");
+
+    companion object {
+        fun fromRaw(raw: String?): SoundEffect =
+            entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
+@Keep
+enum class ChoiceConditionType(val labelRu: String) {
+    NONE("Всегда показывать"),
+    HAS_ITEM("Есть вещь"),
+    NO_ITEM("Нет вещи"),
+    EQ("Равно (==)"),
+    NEQ("Не равно (!=)"),
+    GTE("Больше или равно (>=)"),
+    LTE("Меньше или равно (<=)"),
+    GT("Строго больше (>)"),
+    LT("Строго меньше (<)");
+
+    companion object {
+        fun fromRaw(raw: String?): ChoiceConditionType =
+            entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
+@Keep
+data class ChoiceCondition(
+    val type: ChoiceConditionType = ChoiceConditionType.NONE,
+    val targetVar: String = "", // statId, itemId, or varName
+    val value: String = ""
+) {
+    fun isActive(): Boolean = type != ChoiceConditionType.NONE && targetVar.isNotBlank()
+
+    fun formatLabel(story: StoryProject): String {
+        if (!isActive()) return ""
+        val item = story.items.firstOrNull {
+            it.id == targetVar || it.effectiveVarName().equals(targetVar.removePrefix("$"), ignoreCase = true)
+        }
+        val stat = story.stats.firstOrNull {
+            it.id == targetVar || it.effectiveVarName().equals(targetVar.removePrefix("$"), ignoreCase = true)
+        }
+        val label = when {
+            item != null -> "${item.name} (\$${item.effectiveVarName()})"
+            stat != null -> "\$${stat.effectiveVarName()}"
+            else -> "\$${targetVar.removePrefix("$")}"
+        }
+        return when (type) {
+            ChoiceConditionType.NONE -> ""
+            ChoiceConditionType.HAS_ITEM -> "Нужна вещь: $label"
+            ChoiceConditionType.NO_ITEM -> "Если нет: $label"
+            ChoiceConditionType.EQ -> "$label == $value"
+            ChoiceConditionType.NEQ -> "$label != $value"
+            ChoiceConditionType.GTE -> "$label >= $value"
+            ChoiceConditionType.LTE -> "$label <= $value"
+            ChoiceConditionType.GT -> "$label > $value"
+            ChoiceConditionType.LT -> "$label < $value"
+        }
+    }
+}
+
+@Keep
 enum class AssetKind(val labelRu: String) {
     BACKGROUND("Фон"),
     CHARACTER("Персонаж"),
+    ITEM("Вещь"),
     AUDIO("Музыка"),
     FONT("Шрифт");
 
@@ -63,7 +159,7 @@ enum class AssetKind(val labelRu: String) {
 @Keep
 enum class ZeroBgStyle(val labelRu: String) {
     DARK("Тёмный фон"),
-    BLURRED_MENU("Размытый фон (Помощь/Авторы)");
+    BLURRED_MENU("Размытый фон (нулевые страницы)");
 
     companion object {
         fun fromRaw(raw: String?): ZeroBgStyle =
@@ -239,6 +335,72 @@ data class HudConfig(
 )
 
 @Keep
+data class StoryItem(
+    val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val varName: String = "",
+    val imageKey: String = "",
+    val fitMode: CharacterFitMode = CharacterFitMode.FULL,
+    val cropPreset: CropPreset = CropPreset.R1_1,
+    val cropZoom: Float = 1f,
+    val cropOffsetX: Float = 0f,
+    val cropOffsetY: Float = 0f,
+    val fadeBottom: Boolean = false
+) {
+    fun effectiveVarName(): String {
+        val cleaned = varName.trim().removePrefix("$").replace(Regex("[^a-zA-Z0-9_а-яА-ЯёЁ]"), "_")
+        if (cleaned.isNotBlank()) return cleaned
+        return id.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "item" }
+    }
+
+    fun toCharacterImageItem(): CharacterImageItem = CharacterImageItem(
+        id = id,
+        name = name.ifBlank { "Вещь" },
+        imageKey = imageKey,
+        fitMode = fitMode,
+        cropPreset = cropPreset,
+        cropZoom = cropZoom,
+        cropOffsetX = cropOffsetX,
+        cropOffsetY = cropOffsetY,
+        fadeBottom = fadeBottom
+    )
+}
+
+@Keep
+data class StageItem(
+    val itemId: String = "",
+    val position: CharacterPosition = CharacterPosition.CENTER,
+    val animation: CharacterAnimation = CharacterAnimation.POP
+)
+
+@Keep
+enum class SlideInputMode(val labelRu: String) {
+    NONE("Нет"),
+    ASSIGN_VARIABLE("Записать в переменную"),
+    COMPARE_VARIABLE("Сравнить с переменной");
+
+    companion object {
+        fun fromRaw(raw: String?): SlideInputMode =
+            entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
+@Keep
+data class SlideInputConfig(
+    val mode: SlideInputMode = SlideInputMode.NONE,
+    val prompt: String = "",
+    val buttonText: String = "Ответить",
+    val targetVarName: String = "",
+    val numericOnly: Boolean = false,
+    val nextSceneId: String = "",
+    val onEqualSceneId: String = "",
+    val onGreaterSceneId: String = "",
+    val onLessSceneId: String = "",
+    val onOtherSceneId: String = ""
+)
+
+@Keep
 data class ZeroScenesConfig(
     val menuEnabled: Boolean = false,
     val showFrames: Boolean = true,
@@ -246,11 +408,13 @@ data class ZeroScenesConfig(
     val newGameEnabled: Boolean = true,
     val continueEnabled: Boolean = true,
     val helpEnabled: Boolean = true,
-    val helpTitle: String = "Помощь",
+    val helpTitle: String = "Страница 1",
     val helpText: String = "Нажимайте на экран или кнопку «Далее», чтобы переходить к следующей реплике.\n\nДелайте выборы, следите за показателями и сохраняйте прогресс в облаке, чтобы вернуться к истории в любой момент.",
+    val helpTextSpans: List<RichTextSpan> = emptyList(),
     val authorsEnabled: Boolean = true,
-    val authorsTitle: String = "Авторы",
-    val authorsText: String = "Интерактивная визуальная новелла, созданная в студии «Квестомания».\n\nСценарий, персонажи и оформление могут свободно редактироваться автором проекта."
+    val authorsTitle: String = "Страница 2",
+    val authorsText: String = "Интерактивная визуальная новелла, созданная в студии «Квестомания».\n\nСценарий, персонажи и оформление могут свободно редактироваться автором проекта.",
+    val authorsTextSpans: List<RichTextSpan> = emptyList()
 )
 
 @Keep
@@ -269,7 +433,10 @@ data class DialogueChoice(
     val targetSceneId: String = "",
     val statEffects: Map<String, Int> = emptyMap(),
     val statSetValues: Map<String, String> = emptyMap(),
-    val badgeText: String = ""
+    val badgeText: String = "",
+    val condition: ChoiceCondition = ChoiceCondition(),
+    val grantItemIds: List<String> = emptyList(),
+    val removeItemIds: List<String> = emptyList()
 )
 
 @Keep
@@ -285,12 +452,19 @@ data class SceneNode(
     val textSpans: List<RichTextSpan> = emptyList(),
     val slideFontId: String = "", // empty = project defaultSlideFontId
     val backgroundId: String = "",
+    val backgroundFitMode: BackgroundFitMode = BackgroundFitMode.FILL,
     val backgroundAnim: BackgroundAnimation = BackgroundAnimation.FADE,
+    val slideEffect: SlideEffect = SlideEffect.NONE,
+    val soundEffect: SoundEffect = SoundEffect.NONE,
     val musicId: String = "", // Cyclic/looping background track (or legacy track)
     val musicPlayMode: MusicPlayMode = MusicPlayMode.LOOP,
     val onceMusicId: String = "", // Optional one-shot melody triggered 1s after scene starts
     val showStats: Boolean = true, // Per-scene checkbox controlling indicator overlay visibility
     val charactersOnStage: List<StageCharacter> = emptyList(),
+    val itemsOnStage: List<StageItem> = emptyList(),
+    val grantItemIds: List<String> = emptyList(),
+    val removeItemIds: List<String> = emptyList(),
+    val inputConfig: SlideInputConfig = SlideInputConfig(),
     val choices: List<DialogueChoice> = emptyList(),
     val nextSceneId: String = "",
     val entryStatEffects: Map<String, Int> = emptyMap(), // Legacy delta compatibility
@@ -312,6 +486,7 @@ data class StoryProject(
     val customFonts: List<MediaAsset> = emptyList(),
     val stats: List<StatDef> = emptyList(),
     val characters: List<CharacterDef> = emptyList(),
+    val items: List<StoryItem> = emptyList(),
     val backgrounds: List<MediaAsset> = emptyList(),
     val audioTracks: List<MediaAsset> = emptyList(),
     val scenes: List<SceneNode> = emptyList(),
@@ -331,6 +506,7 @@ data class CloudSaveSlot(
     val scenePreview: String = "",
     val statValues: Map<String, Int> = emptyMap(),
     val statTextValues: Map<String, String> = emptyMap(),
+    val collectedItemIds: List<String> = emptyList(),
     val visitedSceneIds: List<String> = emptyList(),
     val autoSave: Boolean = false,
     val createdAt: Timestamp? = null,
