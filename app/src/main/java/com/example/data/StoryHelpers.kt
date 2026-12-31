@@ -73,6 +73,9 @@ fun interpolateVariables(
             val displayVal = when (st.statType) {
                 StatType.TEXT -> textValues[st.id] ?: st.initialTextValue
                 StatType.NUMBER -> (numericValues[st.id] ?: st.initialValue).toString()
+                StatType.BOOLEAN -> com.example.model.formatBooleanStatValue(
+                    com.example.model.parseBooleanStatValue(textValues[st.id] ?: st.initialTextValue)
+                )
             }
             add(token to displayVal)
         }

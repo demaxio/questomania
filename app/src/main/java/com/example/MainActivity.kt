@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -62,6 +64,7 @@ import com.example.ui.screens.ImportZipDialog
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MindmapScreen
 import com.example.ui.screens.PlayerScreen
+import com.example.ui.screens.PreloaderScreen
 import com.example.ui.screens.SavesCloudScreen
 import com.example.ui.screens.SceneEditorScreen
 import com.example.ui.theme.KvestomaniaTheme
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
+    var showPreloader by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
     DisposableEffect(Unit) {
@@ -95,17 +99,25 @@ fun AppContent() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    if (currentUser == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        val user = currentUser!!
-        val uid = user.uid
-        key(uid) {
-            KvestomaniaApp(
-                currentUserId = uid,
-                userEmail = user.email.orEmpty(),
-                userName = user.displayName.orEmpty()
-            )
+    Crossfade(
+        targetState = showPreloader,
+        animationSpec = tween(380),
+        label = "app_preloader_transition"
+    ) { loading ->
+        if (loading) {
+            PreloaderScreen(onFinished = { showPreloader = false })
+        } else if (currentUser == null) {
+            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        } else {
+            val user = currentUser!!
+            val uid = user.uid
+            key(uid) {
+                KvestomaniaApp(
+                    currentUserId = uid,
+                    userEmail = user.email.orEmpty(),
+                    userName = user.displayName.orEmpty()
+                )
+            }
         }
     }
 }

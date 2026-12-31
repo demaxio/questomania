@@ -21,6 +21,7 @@ import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
 import com.example.model.RichTextSpan
 import com.example.model.SceneNode
+import com.example.model.SceneTextBlock
 import com.example.model.SlideEffect
 import com.example.model.SlideInputConfig
 import com.example.model.SlideInputMode
@@ -407,6 +408,27 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                         "colorHex" to sp.colorHex
                     )
                 },
+                "extraTextBlocks" to sc.extraTextBlocks.map { blk ->
+                    mapOf(
+                        "id" to blk.id,
+                        "text" to blk.text,
+                        "textSpans" to blk.textSpans.map { sp ->
+                            mapOf(
+                                "start" to sp.start.toLong(),
+                                "end" to sp.end.toLong(),
+                                "bold" to sp.bold,
+                                "italic" to sp.italic,
+                                "underline" to sp.underline,
+                                "colorHex" to sp.colorHex
+                            )
+                        },
+                        "condition" to mapOf(
+                            "type" to blk.condition.type.name,
+                            "targetVar" to blk.condition.targetVar,
+                            "value" to blk.condition.value
+                        )
+                    )
+                },
                 "slideFontId" to sc.slideFontId,
                 "backgroundId" to sc.backgroundId,
                 "backgroundFitMode" to sc.backgroundFitMode.name,
@@ -698,6 +720,24 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 )
             } else SlideInputConfig()
 
+            val extraBlocks = (m["extraTextBlocks"] as? List<*>)?.mapNotNull { bItem ->
+                val bm = bItem as? Map<String, Any?> ?: return@mapNotNull null
+                val condMap = bm["condition"] as? Map<*, *>
+                val cond = if (condMap != null) {
+                    ChoiceCondition(
+                        type = ChoiceConditionType.fromRaw(condMap["type"] as? String),
+                        targetVar = condMap["targetVar"] as? String ?: "",
+                        value = condMap["value"] as? String ?: ""
+                    )
+                } else ChoiceCondition()
+                SceneTextBlock(
+                    id = bm["id"] as? String ?: return@mapNotNull null,
+                    text = bm["text"] as? String ?: "",
+                    textSpans = parseSpans(bm["textSpans"]),
+                    condition = cond
+                )
+            } ?: emptyList()
+
             SceneNode(
                 id = m["id"] as? String ?: return@mapNotNull null,
                 sceneNumber = (m["sceneNumber"] as? Number)?.toInt() ?: 0,
@@ -708,6 +748,7 @@ class FirestoreNovelRepository(private val db: FirebaseFirestore) {
                 speakerColorOverrideHex = m["speakerColorOverrideHex"] as? String ?: "",
                 text = m["text"] as? String ?: "",
                 textSpans = spans,
+                extraTextBlocks = extraBlocks,
                 slideFontId = m["slideFontId"] as? String ?: "",
                 backgroundId = m["backgroundId"] as? String ?: "",
                 backgroundFitMode = BackgroundFitMode.fromRaw(m["backgroundFitMode"] as? String),

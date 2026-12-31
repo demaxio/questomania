@@ -741,7 +741,11 @@ class KvestomaniaViewModel(
                 currentSceneId = story.startSceneId.ifBlank { story.scenes.firstOrNull()?.id.orEmpty() },
                 zeroScreen = ZeroScreenMode.MENU,
                 statValues = story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue },
-                statTextValues = story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue },
+                statTextValues = story.stats.filter { it.statType != StatType.NUMBER }.associate {
+                    it.id to if (it.statType == StatType.BOOLEAN) {
+                        com.example.model.formatBooleanStatValue(com.example.model.parseBooleanStatValue(it.initialTextValue))
+                    } else it.initialTextValue
+                },
                 collectedItemIds = emptySet(),
                 visitedSceneIds = emptyList(),
                 isMuted = _playback.value.isMuted,
@@ -757,7 +761,11 @@ class KvestomaniaViewModel(
             ?: return
 
         val numStats = initialStats ?: story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue }
-        val txtStats = initialTextStats ?: story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue }
+        val txtStats = initialTextStats ?: story.stats.filter { it.statType != StatType.NUMBER }.associate {
+            it.id to if (it.statType == StatType.BOOLEAN) {
+                com.example.model.formatBooleanStatValue(com.example.model.parseBooleanStatValue(it.initialTextValue))
+            } else it.initialTextValue
+        }
         val scene = story.scenes.firstOrNull { it.id == startId }
         val applied = if (initialStats == null && scene != null) {
             applySceneValues(story, numStats, txtStats, scene.entryStatEffects, scene.entryStatValues)
@@ -818,7 +826,13 @@ class KvestomaniaViewModel(
             story = story,
             fromSceneId = slot.sceneId,
             initialStats = slot.statValues.ifEmpty { story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue } },
-            initialTextStats = slot.statTextValues.ifEmpty { story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue } },
+            initialTextStats = slot.statTextValues.ifEmpty {
+                story.stats.filter { it.statType != StatType.NUMBER }.associate {
+                    it.id to if (it.statType == StatType.BOOLEAN) {
+                        com.example.model.formatBooleanStatValue(com.example.model.parseBooleanStatValue(it.initialTextValue))
+                    } else it.initialTextValue
+                }
+            },
             initialCollectedItems = slot.collectedItemIds.toSet(),
             visited = slot.visitedSceneIds.ifEmpty { listOf(slot.sceneId) },
             bypassZeroMenu = true
@@ -876,6 +890,10 @@ class KvestomaniaViewModel(
                             updatedTexts[matchedStat.id] = trimmed
                             "${matchedStat.name}: $trimmed"
                         }
+                    } else if (matchedStat.statType == StatType.BOOLEAN) {
+                        val normalized = com.example.model.formatBooleanStatValue(com.example.model.parseBooleanStatValue(trimmed))
+                        updatedTexts[matchedStat.id] = normalized
+                        "${matchedStat.name}: $normalized"
                     } else {
                         updatedTexts[matchedStat.id] = trimmed
                         "${matchedStat.name}: $trimmed"
@@ -1023,19 +1041,28 @@ class KvestomaniaViewModel(
             notes += "${def.name} $sign"
         }
 
-        // Manual absolute values (numeric or text)
+        // Manual absolute values (numeric, text, or boolean toggle)
         manualSetValues.forEach { (statId, rawValue) ->
             val def = story.stats.firstOrNull { it.id == statId } ?: return@forEach
-            if (def.statType == StatType.TEXT) {
-                val oldVal = texts[statId] ?: def.initialTextValue
-                texts[statId] = rawValue
-                if (oldVal != rawValue) notes += "${def.name}: $rawValue"
-            } else {
-                val parsed = rawValue.trim().toIntOrNull() ?: return@forEach
-                val oldVal = nums[statId] ?: def.initialValue
-                val bounded = parsed.coerceIn(def.minValue, def.maxValue.coerceAtLeast(parsed))
-                nums[statId] = bounded
-                if (oldVal != bounded) notes += "${def.name}: $bounded"
+            when (def.statType) {
+                StatType.TEXT -> {
+                    val oldVal = texts[statId] ?: def.initialTextValue
+                    texts[statId] = rawValue
+                    if (oldVal != rawValue) notes += "${def.name}: $rawValue"
+                }
+                StatType.BOOLEAN -> {
+                    val normalized = com.example.model.formatBooleanStatValue(com.example.model.parseBooleanStatValue(rawValue))
+                    val oldVal = texts[statId] ?: def.defaultDisplayValue()
+                    texts[statId] = normalized
+                    if (oldVal != normalized) notes += "${def.name}: $normalized"
+                }
+                StatType.NUMBER -> {
+                    val parsed = rawValue.trim().toIntOrNull() ?: return@forEach
+                    val oldVal = nums[statId] ?: def.initialValue
+                    val bounded = parsed.coerceIn(def.minValue, def.maxValue.coerceAtLeast(parsed))
+                    nums[statId] = bounded
+                    if (oldVal != bounded) notes += "${def.name}: $bounded"
+                }
             }
         }
         return Triple(nums, texts, notes.joinToString(", ").ifBlank { null })

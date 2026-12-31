@@ -40,6 +40,44 @@ val RICH_TEXT_COLORS: List<PaletteSwatch> = listOf(
     PaletteSwatch("Коралловый", "#E07A70")
 )
 
+/**
+ * 32 distinct colors for indicator/stat customization.
+ */
+val STAT_PALETTE_32_COLORS: List<PaletteSwatch> = listOf(
+    PaletteSwatch("Янтарный", "#F4B860"),
+    PaletteSwatch("Коралловый", "#E07A70"),
+    PaletteSwatch("Бирюзовый", "#5CC8C2"),
+    PaletteSwatch("Фиолетовый", "#A78BFA"),
+    PaletteSwatch("Мятный", "#66D19E"),
+    PaletteSwatch("Алый", "#EF4444"),
+    PaletteSwatch("Малиновый", "#E11D48"),
+    PaletteSwatch("Рубиновый", "#B91C1C"),
+    PaletteSwatch("Лососевый", "#FB7185"),
+    PaletteSwatch("Розовый", "#F472B6"),
+    PaletteSwatch("Фуксия", "#D946EF"),
+    PaletteSwatch("Пудровый", "#F9A8D4"),
+    PaletteSwatch("Оранжевый", "#F97316"),
+    PaletteSwatch("Мандарин", "#EA580C"),
+    PaletteSwatch("Персиковый", "#FDBA74"),
+    PaletteSwatch("Золотой", "#F59E0B"),
+    PaletteSwatch("Жёлтый", "#FACC15"),
+    PaletteSwatch("Лимонный", "#FDE047"),
+    PaletteSwatch("Лайм", "#A3E635"),
+    PaletteSwatch("Салатовый", "#84CC16"),
+    PaletteSwatch("Зелёный", "#22C55E"),
+    PaletteSwatch("Изумрудный", "#10B981"),
+    PaletteSwatch("Хвойный", "#059669"),
+    PaletteSwatch("Аквамарин", "#2DD4BF"),
+    PaletteSwatch("Циан", "#06B6D4"),
+    PaletteSwatch("Небесный", "#38BDF8"),
+    PaletteSwatch("Голубой", "#0EA5E9"),
+    PaletteSwatch("Синий", "#3B82F6"),
+    PaletteSwatch("Кобальт", "#6366F1"),
+    PaletteSwatch("Индиго", "#8B5CF6"),
+    PaletteSwatch("Лавандовый", "#C4B5FD"),
+    PaletteSwatch("Серебристый", "#CBD5E1")
+)
+
 private fun parseColorOrNull(hex: String): Color? {
     if (hex.isBlank()) return null
     return runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
@@ -231,6 +269,9 @@ fun interpolateTextWithSpans(
             val displayVal = when (st.statType) {
                 StatType.TEXT -> textValues[st.id] ?: st.initialTextValue
                 StatType.NUMBER -> (numericValues[st.id] ?: st.initialValue).toString()
+                StatType.BOOLEAN -> com.example.model.formatBooleanStatValue(
+                    com.example.model.parseBooleanStatValue(textValues[st.id] ?: st.initialTextValue)
+                )
             }
             add(token to displayVal)
         }

@@ -2,9 +2,12 @@ package com.example.data
 
 import com.example.model.ChoiceCondition
 import com.example.model.ChoiceConditionType
+import com.example.model.NO_BACKGROUND_ID
 import com.example.model.SlideInputMode
 import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.model.formatBooleanStatValue
+import com.example.model.parseBooleanStatValue
 
 enum class ValidationSeverity {
     ERROR,
@@ -56,13 +59,19 @@ fun evaluateChoiceCondition(
             val actualStr = when {
                 matchedStat != null && matchedStat.statType == StatType.NUMBER ->
                     (statValues[matchedStat.id] ?: matchedStat.initialValue).toString()
+                matchedStat != null && matchedStat.statType == StatType.BOOLEAN ->
+                    formatBooleanStatValue(parseBooleanStatValue(statTextValues[matchedStat.id] ?: matchedStat.initialTextValue))
                 matchedStat != null ->
                     statTextValues[matchedStat.id] ?: matchedStat.initialTextValue
                 matchedItem != null ->
                     if (collectedItemIds.contains(matchedItem.id)) "1" else "0"
                 else -> ""
             }.trim()
-            val expectedStr = condition.value.trim()
+            val expectedStr = if (matchedStat?.statType == StatType.BOOLEAN) {
+                formatBooleanStatValue(parseBooleanStatValue(condition.value))
+            } else {
+                condition.value.trim()
+            }
             val actualNum = actualStr.toDoubleOrNull()
             val expectedNum = expectedStr.toDoubleOrNull()
 
@@ -74,7 +83,9 @@ fun evaluateChoiceCondition(
                     ChoiceConditionType.LTE -> actualNum <= expectedNum
                     ChoiceConditionType.GT -> actualNum > expectedNum
                     ChoiceConditionType.LT -> actualNum < expectedNum
-                    else -> true
+                    ChoiceConditionType.NONE,
+                    ChoiceConditionType.HAS_ITEM,
+                    ChoiceConditionType.NO_ITEM -> true
                 }
             } else {
                 when (condition.type) {
@@ -84,7 +95,9 @@ fun evaluateChoiceCondition(
                     ChoiceConditionType.LTE -> actualStr.compareTo(expectedStr, ignoreCase = true) <= 0
                     ChoiceConditionType.GT -> actualStr.compareTo(expectedStr, ignoreCase = true) > 0
                     ChoiceConditionType.LT -> actualStr.compareTo(expectedStr, ignoreCase = true) < 0
-                    else -> true
+                    ChoiceConditionType.NONE,
+                    ChoiceConditionType.HAS_ITEM,
+                    ChoiceConditionType.NO_ITEM -> true
                 }
             }
         }
@@ -243,13 +256,27 @@ fun validateProject(story: StoryProject): List<ValidationIssue> {
         }
 
         // Broken asset links
-        if (sc.backgroundId.isNotBlank() && sc.backgroundId !in bgIds) {
+        if (sc.backgroundId.isNotBlank() && sc.backgroundId != NO_BACKGROUND_ID && sc.backgroundId !in bgIds) {
             issues += ValidationIssue(
                 severity = ValidationSeverity.ERROR,
                 title = "Отсутствует фон в $label",
                 detail = "Выбранный фон был удалён из проекта.",
                 sceneId = sc.id
             )
+        }
+        sc.extraTextBlocks.forEachIndexed { bIdx, blk ->
+            if (blk.condition.isActive()) {
+                val raw = blk.condition.targetVar.removePrefix("$")
+                val norm = normalizeVarToken(raw)
+                if (raw !in statIds && raw !in itemIds && norm !in varTokens) {
+                    issues += ValidationIssue(
+                        severity = ValidationSeverity.ERROR,
+                        title = "Битое условие текстового блока в $label",
+                        detail = "Блок #${bIdx + 2}: переменная/вещь «${blk.condition.targetVar}» не найдена.",
+                        sceneId = sc.id
+                    )
+                }
+            }
         }
         if (sc.musicId.isNotBlank() && sc.musicId !in audioIds) {
             issues += ValidationIssue(
@@ -387,6 +414,24 @@ fun findVariableUsages(
         if (containsVarToken(sc.text, cleanToken)) {
             matches += VariableUsageMatch(sc.id, "$scLabel • Текст", sc.text.take(90))
         }
+        sc.extraTextBlocks.forEachIndexed { bIdx, blk ->
+            if (containsVarToken(blk.text, cleanToken)) {
+                matches += VariableUsageMatch(sc.id, "$scLabel • Текст. блок #${bIdx + 2}", blk.text.take(90))
+            }
+            if (blk.condition.isActive()) {
+                val cNorm = normalizeVarToken(blk.condition.targetVar)
+                if (cNorm.equals(cleanToken, ignoreCase = true) ||
+                    (resolvedStatId != null && blk.condition.targetVar == resolvedStatId) ||
+                    (resolvedItemId != null && blk.condition.targetVar == resolvedItemId)
+                ) {
+                    matches += VariableUsageMatch(
+                        sc.id,
+                        "$scLabel • Условие блока #${bIdx + 2}",
+                        blk.condition.formatLabel(story)
+                    )
+                }
+            }
+        }
         if (resolvedStatId != null && sc.entryStatValues.containsKey(resolvedStatId)) {
             matches += VariableUsageMatch(
                 sc.id,
@@ -500,6 +545,13 @@ fun renameVariableGlobally(
     )
     val updatedScenes = story.scenes.map { sc ->
         val (nextText, nextSpans) = replaceVarTokenWithSpans(sc.text, sc.textSpans, cleanOld, cleanNew)
+        val nextExtraBlocks = sc.extraTextBlocks.map { blk ->
+            val (bText, bSpans) = replaceVarTokenWithSpans(blk.text, blk.textSpans, cleanOld, cleanNew)
+            val bCond = if (normalizeVarToken(blk.condition.targetVar).equals(cleanOld, ignoreCase = true)) {
+                blk.condition.copy(targetVar = cleanNew)
+            } else blk.condition
+            blk.copy(text = bText, textSpans = bSpans, condition = bCond)
+        }
         val nextInput = if (normalizeVarToken(sc.inputConfig.targetVarName).equals(cleanOld, ignoreCase = true)) {
             sc.inputConfig.copy(targetVarName = cleanNew)
         } else sc.inputConfig
@@ -514,6 +566,7 @@ fun renameVariableGlobally(
         sc.copy(
             text = nextText,
             textSpans = nextSpans,
+            extraTextBlocks = nextExtraBlocks,
             inputConfig = nextInput,
             choices = nextChoices
         )

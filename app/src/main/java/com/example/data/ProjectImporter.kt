@@ -20,6 +20,7 @@ import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
 import com.example.model.RichTextSpan
 import com.example.model.SceneNode
+import com.example.model.SceneTextBlock
 import com.example.model.SlideEffect
 import com.example.model.SlideInputConfig
 import com.example.model.SlideInputMode
@@ -494,6 +495,28 @@ class ProjectImporter(
                             (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
                         } ?: emptyList()
 
+                        val extraBlocksArr = obj.optJSONArray("extraTextBlocks")
+                        val extraBlocks = mutableListOf<SceneTextBlock>()
+                        if (extraBlocksArr != null) {
+                            for (j in 0 until extraBlocksArr.length()) {
+                                val bObj = extraBlocksArr.optJSONObject(j) ?: continue
+                                val condObj = bObj.optJSONObject("condition")
+                                val cond = if (condObj != null) {
+                                    ChoiceCondition(
+                                        type = ChoiceConditionType.fromRaw(condObj.optString("type")),
+                                        targetVar = condObj.optString("targetVar"),
+                                        value = condObj.optString("value")
+                                    )
+                                } else ChoiceCondition()
+                                extraBlocks += SceneTextBlock(
+                                    id = bObj.optString("id").ifBlank { "blk_${i}_$j" },
+                                    text = bObj.optString("text"),
+                                    textSpans = parseSpanArray(bObj.optJSONArray("textSpans")),
+                                    condition = cond
+                                )
+                            }
+                        }
+
                         rawScenes += SceneNode(
                             id = obj.optString("id").ifBlank { "scene_$i" },
                             sceneNumber = obj.optInt("sceneNumber", 0),
@@ -504,6 +527,7 @@ class ProjectImporter(
                             speakerColorOverrideHex = obj.optString("speakerColorOverrideHex"),
                             text = obj.optString("text"),
                             textSpans = spans,
+                            extraTextBlocks = extraBlocks,
                             slideFontId = obj.optString("slideFontId"),
                             backgroundId = obj.optString("backgroundId"),
                             backgroundFitMode = BackgroundFitMode.fromRaw(obj.optString("backgroundFitMode")),

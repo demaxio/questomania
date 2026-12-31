@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatClear
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -71,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -92,12 +95,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
 import com.example.data.MediaStoreManager
 import com.example.data.RICH_TEXT_COLORS
 import com.example.data.RichTextVisualTransformation
+import com.example.data.STAT_PALETTE_32_COLORS
 import com.example.data.adjustSpansForTextEdit
 import com.example.data.applyStyleToRange
 import com.example.data.clearStylesInRange
@@ -114,6 +119,7 @@ import com.example.model.FontConfig
 import com.example.model.HudConfig
 import com.example.model.MediaAsset
 import com.example.model.MusicPlayMode
+import com.example.model.NO_BACKGROUND_ID
 import com.example.model.RichTextSpan
 import com.example.model.StatDef
 import com.example.model.StatType
@@ -121,6 +127,8 @@ import com.example.model.StoryItem
 import com.example.model.StoryProject
 import com.example.model.ZeroBgStyle
 import com.example.model.ZeroScenesConfig
+import com.example.model.formatBooleanStatValue
+import com.example.model.parseBooleanStatValue
 import com.example.ui.components.StoryImage
 import com.example.ui.components.parseHexColor
 import com.example.ui.viewmodel.EditorSection
@@ -551,8 +559,8 @@ private fun ScenesTab(
         }
 
         itemsIndexed(filteredScenes, key = { _, sc -> sc.id }) { idx, scene ->
-            val bgKey = story.backgrounds.firstOrNull { it.id == scene.backgroundId }?.assetKey
-                ?: story.coverKey
+            val hasNoBg = scene.backgroundId == NO_BACKGROUND_ID
+            val bgKey = if (hasNoBg) "" else (story.backgrounds.firstOrNull { it.id == scene.backgroundId }?.assetKey ?: story.coverKey)
             val speaker = story.characters.firstOrNull { it.id == scene.speakerId }
             val isStart = story.startSceneId == scene.id
             val isEnding = scene.choices.isEmpty() && scene.nextSceneId.isBlank()
@@ -584,16 +592,33 @@ private fun ScenesTab(
                     modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StoryImage(
-                        assetKey = bgKey,
-                        kind = AssetKind.BACKGROUND,
-                        mediaStore = mediaStore,
-                        contentDescription = scene.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(width = 68.dp, height = 76.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
+                    if (hasNoBg) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 68.dp, height = 76.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0E0B1A)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HideImage,
+                                contentDescription = "Без фона",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    } else {
+                        StoryImage(
+                            assetKey = bgKey,
+                            kind = AssetKind.BACKGROUND,
+                            mediaStore = mediaStore,
+                            contentDescription = scene.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(width = 68.dp, height = 76.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -1672,7 +1697,7 @@ private fun HudAndStatsTab(
                             initialTextValue = "",
                             minValue = 0,
                             maxValue = 100,
-                            colorHex = ACCENT_SWATCHES[story.stats.size % ACCENT_SWATCHES.size],
+                            colorHex = STAT_PALETTE_32_COLORS[story.stats.size % STAT_PALETTE_32_COLORS.size].hex,
                             displayAsBar = true
                         )
                     },
@@ -1696,6 +1721,7 @@ private fun HudAndStatsTab(
             val varLabel = "\$${st.effectiveVarName()}"
             val desc = when (st.statType) {
                 StatType.TEXT -> "Текст • Старт: «${st.initialTextValue.ifBlank { "—" }}»"
+                StatType.BOOLEAN -> "Переключатель • Старт: ${st.defaultDisplayValue()}"
                 StatType.NUMBER -> "Число • Старт: ${st.initialValue} • ${st.minValue}..${st.maxValue} • ${if (st.displayAsBar) "Шкала" else "Значок"}"
             }
 
@@ -1778,6 +1804,7 @@ private fun StatEditDialog(
     var minNum by remember(draft.id) { mutableStateOf(draft.minValue.toString()) }
     var maxNum by remember(draft.id) { mutableStateOf(draft.maxValue.toString()) }
     var initialText by remember(draft.id) { mutableStateOf(draft.initialTextValue) }
+    var initialBool by remember(draft.id) { mutableStateOf(parseBooleanStatValue(draft.initialTextValue)) }
     var asBar by remember(draft.id) { mutableStateOf(draft.displayAsBar) }
     var colorHex by remember(draft.id) { mutableStateOf(draft.colorHex) }
 
@@ -1800,7 +1827,10 @@ private fun StatEditDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(32) },
@@ -1827,7 +1857,10 @@ private fun StatEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Тип показателя:", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     StatType.entries.forEach { t ->
                         FilterChip(
                             selected = statType == t,
@@ -1836,59 +1869,99 @@ private fun StatEditDialog(
                         )
                     }
                 }
-                if (statType == StatType.NUMBER) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = initialNum,
-                            onValueChange = { initialNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
-                            label = { Text("Старт") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
+                when (statType) {
+                    StatType.NUMBER -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = initialNum,
+                                onValueChange = { initialNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
+                                label = { Text("Старт") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = minNum,
+                                onValueChange = { minNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
+                                label = { Text("Мин.") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = maxNum,
+                                onValueChange = { maxNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
+                                label = { Text("Макс.") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        HudSwitchRow("Показывать как шкалу прогресса", asBar) { asBar = it }
+                    }
+                    StatType.BOOLEAN -> {
+                        Text(
+                            text = "Начальное состояние:",
+                            style = MaterialTheme.typography.labelMedium
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = initialBool,
+                                onClick = { initialBool = true },
+                                label = { Text("Да") },
+                                leadingIcon = if (initialBool) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null
+                            )
+                            FilterChip(
+                                selected = !initialBool,
+                                onClick = { initialBool = false },
+                                label = { Text("Нет") },
+                                leadingIcon = if (!initialBool) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null
+                            )
+                        }
+                    }
+                    StatType.TEXT -> {
                         OutlinedTextField(
-                            value = minNum,
-                            onValueChange = { minNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
-                            label = { Text("Мин.") },
+                            value = initialText,
+                            onValueChange = { initialText = it.take(80) },
+                            label = { Text("Начальное текстовое значение") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = maxNum,
-                            onValueChange = { maxNum = it.filter { c -> c.isDigit() || c == '-' }.take(6) },
-                            label = { Text("Макс.") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    HudSwitchRow("Показывать как шкалу прогресса", asBar) { asBar = it }
-                } else {
-                    OutlinedTextField(
-                        value = initialText,
-                        onValueChange = { initialText = it.take(80) },
-                        label = { Text("Начальное текстовое значение") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
-                Text("Цвет:", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ACCENT_SWATCHES.forEach { hex ->
-                        val selected = colorHex == hex
+                val selectedColorName = STAT_PALETTE_32_COLORS
+                    .firstOrNull { it.hex.equals(colorHex, ignoreCase = true) }
+                    ?.nameRu
+                Text(
+                    text = if (selectedColorName != null) "Цвет (32): $selectedColorName" else "Цвет (32):",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    STAT_PALETTE_32_COLORS.forEach { swatch ->
+                        val selected = colorHex.equals(swatch.hex, ignoreCase = true)
+                        val swatchColor = parseHexColor(swatch.hex)
+                        val checkTint = if (swatchColor.luminance() > 0.55f) Color(0xFF111827) else Color.White
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(parseHexColor(hex))
-                                .clickable { colorHex = hex }
-                                .padding(4.dp),
+                                .background(swatchColor)
+                                .clickable { colorHex = swatch.hex }
+                                .testTag("stat_color_${swatch.hex.removePrefix("#")}"),
                             contentAlignment = Alignment.Center
                         ) {
                             if (selected) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.background)
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = swatch.nameRu,
+                                    tint = checkTint,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1902,6 +1975,11 @@ private fun StatEditDialog(
                     val minInt = minNum.toIntOrNull() ?: 0
                     val maxInt = (maxNum.toIntOrNull() ?: 100).coerceAtLeast(minInt + 1)
                     val initInt = (initialNum.toIntOrNull() ?: minInt).coerceIn(minInt, maxInt)
+                    val finalInitialText = when (statType) {
+                        StatType.BOOLEAN -> formatBooleanStatValue(initialBool)
+                        StatType.TEXT -> initialText.trim()
+                        StatType.NUMBER -> initialText.trim()
+                    }
                     onSave(
                         draft.copy(
                             name = name.trim(),
@@ -1910,7 +1988,7 @@ private fun StatEditDialog(
                             initialValue = initInt,
                             minValue = minInt,
                             maxValue = maxInt,
-                            initialTextValue = initialText.trim(),
+                            initialTextValue = finalInitialText,
                             displayAsBar = asBar && statType == StatType.NUMBER,
                             colorHex = colorHex
                         )

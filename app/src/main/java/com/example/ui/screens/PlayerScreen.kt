@@ -94,6 +94,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import com.example.data.MediaStoreManager
+import com.example.data.ParsedRichDisplay
+import com.example.data.ResolvedLinkSpan
 import com.example.data.buildRichAnnotatedString
 import com.example.data.evaluateChoiceCondition
 import com.example.data.interpolateTextWithSpans
@@ -104,6 +106,7 @@ import com.example.model.CharacterImageItem
 import com.example.model.CharacterPosition
 import com.example.model.CloudSaveSlot
 import com.example.model.DialogueChoice
+import com.example.model.NO_BACKGROUND_ID
 import com.example.model.RichTextSpan
 import com.example.model.SlideEffect
 import com.example.model.SlideInputMode
@@ -111,6 +114,8 @@ import com.example.model.SpeakerNameMode
 import com.example.model.StatType
 import com.example.model.StoryProject
 import com.example.model.ZeroBgStyle
+import com.example.model.formatBooleanStatValue
+import com.example.model.parseBooleanStatValue
 import com.example.ui.components.AnimatedCharacterSprite
 import com.example.ui.components.AnimatedStageBackground
 import com.example.ui.components.StoryImage
@@ -210,8 +215,12 @@ fun PlayerScreen(
         ?: story.scenes.firstOrNull()
         ?: return
 
-    val bgAssetKey = story.backgrounds.firstOrNull { it.id == scene.backgroundId }?.assetKey
-        ?: story.coverKey
+    val hasNoBackground = scene.backgroundId == NO_BACKGROUND_ID
+    val bgAssetKey = if (hasNoBackground) {
+        ""
+    } else {
+        story.backgrounds.firstOrNull { it.id == scene.backgroundId }?.assetKey ?: story.coverKey
+    }
 
     val speaker = story.characters.firstOrNull { it.id == scene.speakerId }
     val resolvedSpeakerName = when (scene.speakerNameMode) {
@@ -234,17 +243,19 @@ fun PlayerScreen(
     val context = LocalContext.current
     val linkColor = MaterialTheme.colorScheme.tertiary
 
-    // Interpolate $varName tokens (stats + items) and parse [url|label] hyperlinks
+    // Interpolate $varName tokens (stats + items), append visible conditional extraTextBlocks, and parse [url|label] hyperlinks
     val parsedDisplay = remember(
         scene.id,
         scene.text,
         scene.textSpans,
+        scene.extraTextBlocks,
         playback.statValues,
         playback.statTextValues,
+        playback.collectedItemIds,
         story.stats,
         story.items
     ) {
-        val (interpolated, spans) = interpolateTextWithSpans(
+        val (mainInterpolated, mainSpans) = interpolateTextWithSpans(
             rawText = scene.text,
             spans = scene.textSpans,
             stats = story.stats,
@@ -252,7 +263,60 @@ fun PlayerScreen(
             textValues = playback.statTextValues,
             items = story.items
         )
-        parseHyperlinksForDisplay(interpolated, spans)
+        val mainParsed = parseHyperlinksForDisplay(mainInterpolated, mainSpans)
+
+        val visibleExtras = scene.extraTextBlocks.filter { blk ->
+            blk.text.isNotBlank() && evaluateChoiceCondition(
+                condition = blk.condition,
+                story = story,
+                statValues = playback.statValues,
+                statTextValues = playback.statTextValues,
+                collectedItemIds = playback.collectedItemIds
+            )
+        }
+
+        if (visibleExtras.isEmpty()) {
+            mainParsed
+        } else {
+            val combinedText = StringBuilder(mainParsed.plainText)
+            val combinedSpans = mainParsed.spans.toMutableList()
+            val combinedLinks = mainParsed.links.toMutableList()
+
+            visibleExtras.forEach { blk ->
+                val (extInterpolated, extSpans) = interpolateTextWithSpans(
+                    rawText = blk.text,
+                    spans = blk.textSpans,
+                    stats = story.stats,
+                    numericValues = playback.statValues,
+                    textValues = playback.statTextValues,
+                    items = story.items
+                )
+                val extParsed = parseHyperlinksForDisplay(extInterpolated, extSpans)
+                if (combinedText.isNotEmpty()) {
+                    combinedText.append("\n\n")
+                }
+                val offset = combinedText.length
+                combinedText.append(extParsed.plainText)
+                extParsed.spans.forEach { sp ->
+                    combinedSpans.add(sp.copy(start = sp.start + offset, end = sp.end + offset))
+                }
+                extParsed.links.forEach { lk ->
+                    combinedLinks.add(
+                        ResolvedLinkSpan(
+                            start = lk.start + offset,
+                            end = lk.end + offset,
+                            url = lk.url
+                        )
+                    )
+                }
+            }
+
+            ParsedRichDisplay(
+                plainText = combinedText.toString(),
+                spans = combinedSpans,
+                links = combinedLinks
+            )
+        }
     }
     val fullText = parsedDisplay.plainText
     var revealedChars by remember(scene.id, fullText) { mutableIntStateOf(0) }
@@ -350,15 +414,23 @@ fun PlayerScreen(
                 onClick = handleStageTap
             )
     ) {
-        // 1. Animated Background Layer (respects FILL vs FIT_WIDTH)
-        AnimatedStageBackground(
-            assetKey = bgAssetKey,
-            sceneId = scene.id,
-            animation = scene.backgroundAnim,
-            fitMode = scene.backgroundFitMode,
-            mediaStore = mediaStore,
-            modifier = Modifier.fillMaxSize()
-        )
+        // 1. Animated Background Layer (respects NO_BACKGROUND_ID and FILL vs FIT_WIDTH)
+        if (hasNoBackground) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0E0B1A))
+            )
+        } else {
+            AnimatedStageBackground(
+                assetKey = bgAssetKey,
+                sceneId = scene.id,
+                animation = scene.backgroundAnim,
+                fitMode = scene.backgroundFitMode,
+                mediaStore = mediaStore,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Subtle atmospheric top & bottom vignettes
         Box(
@@ -612,14 +684,16 @@ fun PlayerScreen(
                 ) {
                     story.stats.forEach { st ->
                         val color = parseHexColor(st.colorHex)
-                        val isText = st.statType == StatType.TEXT
+                        val isNumber = st.statType == StatType.NUMBER
                         val currentNum = playback.statValues[st.id] ?: st.initialValue
-                        val currentStr = if (isText) {
-                            playback.statTextValues[st.id] ?: st.initialTextValue
-                        } else {
-                            currentNum.toString()
+                        val currentStr = when (st.statType) {
+                            StatType.BOOLEAN -> formatBooleanStatValue(
+                                parseBooleanStatValue(playback.statTextValues[st.id] ?: st.initialTextValue)
+                            )
+                            StatType.TEXT -> playback.statTextValues[st.id] ?: st.initialTextValue
+                            StatType.NUMBER -> currentNum.toString()
                         }
-                        val fraction = if (!isText && st.maxValue > st.minValue) {
+                        val fraction = if (isNumber && st.maxValue > st.minValue) {
                             ((currentNum - st.minValue).toFloat() / (st.maxValue - st.minValue)).coerceIn(0f, 1f)
                         } else 0f
 
@@ -627,7 +701,7 @@ fun PlayerScreen(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
                             border = BorderStroke(1.dp, color.copy(alpha = 0.35f)),
-                            modifier = if (!isText && st.displayAsBar) Modifier.widthIn(min = 104.dp, max = 180.dp) else Modifier
+                            modifier = if (isNumber && st.displayAsBar) Modifier.widthIn(min = 104.dp, max = 180.dp) else Modifier
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                 Row(
@@ -651,7 +725,7 @@ fun PlayerScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (!isText && st.displayAsBar) {
+                                if (isNumber && st.displayAsBar) {
                                     Spacer(Modifier.height(4.dp))
                                     LinearProgressIndicator(
                                         progress = { fraction },
@@ -1433,7 +1507,15 @@ private fun ZeroInfoSubScene(
     val annotatedBody = remember(body, bodySpans, story.stats, story.items, linkColor) {
         val raw = body.ifBlank { "Текст пока не добавлен." }
         val initNums = story.stats.filter { it.statType == StatType.NUMBER }.associate { it.id to it.initialValue }
-        val initTexts = story.stats.filter { it.statType == StatType.TEXT }.associate { it.id to it.initialTextValue }
+        val initTexts = story.stats
+            .filter { it.statType != StatType.NUMBER }
+            .associate {
+                it.id to if (it.statType == StatType.BOOLEAN) {
+                    formatBooleanStatValue(parseBooleanStatValue(it.initialTextValue))
+                } else {
+                    it.initialTextValue
+                }
+            }
         val (interpolated, spans) = interpolateTextWithSpans(
             rawText = raw,
             spans = if (body.isBlank()) emptyList() else bodySpans,

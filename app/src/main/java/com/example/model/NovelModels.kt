@@ -208,10 +208,20 @@ enum class MusicPlayMode(val labelRu: String) {
     }
 }
 
+const val NO_BACKGROUND_ID = "__none__"
+
+fun parseBooleanStatValue(raw: String?): Boolean {
+    val norm = raw?.trim()?.lowercase().orEmpty()
+    return norm == "true" || norm == "1" || norm == "да" || norm == "yes" || norm == "on"
+}
+
+fun formatBooleanStatValue(value: Boolean): String = if (value) "Да" else "Нет"
+
 @Keep
 enum class StatType(val labelRu: String) {
     NUMBER("Числовой"),
-    TEXT("Текстовый");
+    TEXT("Текстовый"),
+    BOOLEAN("Переключатель (Да/Нет)");
 
     companion object {
         fun fromRaw(raw: String?): StatType =
@@ -319,6 +329,7 @@ data class StatDef(
     fun defaultDisplayValue(): String = when (statType) {
         StatType.NUMBER -> initialValue.toString()
         StatType.TEXT -> initialTextValue
+        StatType.BOOLEAN -> formatBooleanStatValue(parseBooleanStatValue(initialTextValue))
     }
 }
 
@@ -440,6 +451,14 @@ data class DialogueChoice(
 )
 
 @Keep
+data class SceneTextBlock(
+    val id: String = "",
+    val text: String = "",
+    val textSpans: List<RichTextSpan> = emptyList(),
+    val condition: ChoiceCondition = ChoiceCondition()
+)
+
+@Keep
 data class SceneNode(
     val id: String = "",
     val sceneNumber: Int = 0, // Unique positive ID inside the project
@@ -450,6 +469,7 @@ data class SceneNode(
     val speakerColorOverrideHex: String = "",
     val text: String = "",
     val textSpans: List<RichTextSpan> = emptyList(),
+    val extraTextBlocks: List<SceneTextBlock> = emptyList(),
     val slideFontId: String = "", // empty = project defaultSlideFontId
     val backgroundId: String = "",
     val backgroundFitMode: BackgroundFitMode = BackgroundFitMode.FILL,

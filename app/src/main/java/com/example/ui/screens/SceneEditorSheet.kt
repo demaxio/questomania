@@ -118,6 +118,11 @@ import com.example.model.StageCharacter
 import com.example.model.StageItem
 import com.example.model.StatType
 import com.example.model.StoryProject
+import androidx.compose.material.icons.rounded.HideImage
+import com.example.model.NO_BACKGROUND_ID
+import com.example.model.SceneTextBlock
+import com.example.model.formatBooleanStatValue
+import com.example.model.parseBooleanStatValue
 import com.example.ui.components.CharacterSpriteImage
 import com.example.ui.components.StoryImage
 import com.example.ui.components.parseHexColor
@@ -141,6 +146,7 @@ fun SceneEditorScreen(
     var title by remember(initialScene.id) { mutableStateOf(initialScene.title) }
     var textFieldValue by remember(initialScene.id) { mutableStateOf(TextFieldValue(initialScene.text)) }
     var textSpans by remember(initialScene.id) { mutableStateOf(initialScene.textSpans) }
+    var extraTextBlocks by remember(initialScene.id) { mutableStateOf(initialScene.extraTextBlocks) }
     var slideFontId by remember(initialScene.id) { mutableStateOf(initialScene.slideFontId) }
     var speakerId by remember(initialScene.id) { mutableStateOf(initialScene.speakerId) }
     var speakerNameMode by remember(initialScene.id) { mutableStateOf(initialScene.speakerNameMode) }
@@ -166,8 +172,11 @@ fun SceneEditorScreen(
 
     var galleryPickerStageIdx by remember { mutableStateOf<Int?>(null) }
     var showNextScenePicker by remember { mutableStateOf(false) }
+    var showBackgroundPicker by remember { mutableStateOf(false) }
     var choicePickerIdx by remember { mutableStateOf<Int?>(null) }
     var inputScenePickerRole by remember { mutableStateOf<String?>(null) }
+    var insertVarTarget by remember { mutableStateOf<String?>(null) } // "main" or block id
+    var conditionVarTarget by remember { mutableStateOf<Pair<String, Int>?>(null) } // "choice"/"block" to index
 
     val parsedNum = sceneNumberInput.trim().toIntOrNull() ?: initialScene.sceneNumber
     val isDuplicateNumber = parsedNum > 0 && story.scenes.any { it.id != initialScene.id && it.sceneNumber == parsedNum }
@@ -188,6 +197,17 @@ fun SceneEditorScreen(
             title = title.trim().ifBlank { "Сцена" }.take(120),
             text = trimmedText,
             textSpans = shiftedSpans,
+            extraTextBlocks = extraTextBlocks.filter { it.text.isNotBlank() }.map { blk ->
+                val raw = blk.text
+                val tStart = raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                val tText = raw.trim()
+                val tSpans = blk.textSpans.mapNotNull { sp ->
+                    val s = (sp.start - tStart).coerceIn(0, tText.length)
+                    val e = (sp.end - tStart).coerceIn(0, tText.length)
+                    if (s < e) sp.copy(start = s, end = e) else null
+                }
+                blk.copy(text = tText, textSpans = tSpans)
+            },
             slideFontId = slideFontId,
             speakerId = speakerId,
             speakerNameMode = speakerNameMode,
@@ -225,26 +245,70 @@ fun SceneEditorScreen(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("scene_editor_back")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("scene_editor_back")) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
+                        }
+                        Text(
+                            text = "Редактор сцены",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            onSave(buildScene())
+                            onBack()
+                        },
+                        enabled = !isDuplicateNumber && !isInvalidNumber,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .testTag("scene_editor_save")
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Готово", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "ID #$parsedNum",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                     Text(
-                        text = "Сцена #$parsedNum",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = title.ifBlank { "Без заголовка" },
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = {
                             val built = buildScene()
@@ -279,21 +343,6 @@ fun SceneEditorScreen(
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
-                    Button(
-                        onClick = {
-                            onSave(buildScene())
-                            onBack()
-                        },
-                        enabled = !isDuplicateNumber && !isInvalidNumber,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .testTag("scene_editor_save")
-                    ) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Готово", fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
                 }
             }
         }
@@ -308,7 +357,10 @@ fun SceneEditorScreen(
         ) {
             // 0. Quick Live Slide Preview Card
             item {
-                val previewBgKey = story.backgrounds.firstOrNull { it.id == backgroundId }?.assetKey ?: story.coverKey
+                val isNoBg = backgroundId == NO_BACKGROUND_ID
+                val previewBgKey = if (isNoBg) "" else {
+                    story.backgrounds.firstOrNull { it.id == backgroundId }?.assetKey ?: story.coverKey
+                }
                 val previewShake = remember { Animatable(0f) }
                 val previewFlash = remember { Animatable(0f) }
 
@@ -337,14 +389,36 @@ fun SceneEditorScreen(
                             .background(Color(0xFF0E0B1A))
                             .offset { IntOffset(previewShake.value.roundToInt(), 0) }
                     ) {
-                        StoryImage(
-                            assetKey = previewBgKey,
-                            kind = AssetKind.BACKGROUND,
-                            mediaStore = mediaStore,
-                            contentDescription = "Предпросмотр фона",
-                            contentScale = if (bgFitMode == BackgroundFitMode.FIT_WIDTH) ContentScale.FillWidth else ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        if (!isNoBg && previewBgKey.isNotBlank()) {
+                            StoryImage(
+                                assetKey = previewBgKey,
+                                kind = AssetKind.BACKGROUND,
+                                mediaStore = mediaStore,
+                                contentDescription = "Предпросмотр фона",
+                                contentScale = if (bgFitMode == BackgroundFitMode.FIT_WIDTH) ContentScale.FillWidth else ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.HideImage,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Без фона",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.5f)
+                                )
+                            }
+                        }
                         // Mini characters
                         stage.forEach { placement ->
                             val ch = story.characters.firstOrNull { it.id == placement.characterId } ?: return@forEach
@@ -449,25 +523,25 @@ fun SceneEditorScreen(
 
             // 1. Unique ID, Title & Dialogue Text + Variables
             item {
-                EditorCard(title = "Текст, номер сцены и говорящий") {
-                    Row(
+                EditorCard(title = "Параметры, текст и говорящий") {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
                             value = sceneNumberInput,
                             onValueChange = { sceneNumberInput = it.filter { c -> c.isDigit() }.take(5) },
-                            label = { Text("№ ID") },
+                            label = { Text("Номер ID сцены") },
+                            prefix = { Text("#") },
                             singleLine = true,
                             isError = isDuplicateNumber || isInvalidNumber,
                             supportingText = when {
-                                isDuplicateNumber -> ({ Text("Занят!") })
-                                isInvalidNumber -> ({ Text("> 0") })
+                                isDuplicateNumber -> ({ Text("Этот ID уже занят!") })
+                                isInvalidNumber -> ({ Text("Должен быть больше 0") })
                                 else -> null
                             },
                             modifier = Modifier
-                                .width(92.dp)
+                                .fillMaxWidth()
                                 .testTag("scene_number_input")
                         )
                         OutlinedTextField(
@@ -475,7 +549,9 @@ fun SceneEditorScreen(
                             onValueChange = { title = it.take(120) },
                             label = { Text("Заголовок сцены") },
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("scene_title_input")
                         )
                     }
 
@@ -801,58 +877,77 @@ fun SceneEditorScreen(
                     }
 
                     if (story.stats.isNotEmpty() || story.items.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Вставить переменную (показатель или вещь) в текст:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { insertVarTarget = "main" },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("insert_variable_main_button")
                         ) {
-                            story.stats.forEach { st ->
-                                val token = "\$${st.effectiveVarName()}"
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.clickable {
-                                        val cur = textFieldValue.text
-                                        val inserted = if (cur.isEmpty() || cur.endsWith(" ")) "$cur$token" else "$cur $token"
-                                        textSpans = adjustSpansForTextEdit(cur, inserted, textSpans)
-                                        textFieldValue = TextFieldValue(inserted, TextRange(inserted.length))
-                                    }
-                                ) {
-                                    Text(
-                                        text = "$token (${st.name})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                            story.items.forEach { item ->
-                                val token = "\$${item.effectiveVarName()}"
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    modifier = Modifier.clickable {
-                                        val cur = textFieldValue.text
-                                        val inserted = if (cur.isEmpty() || cur.endsWith(" ")) "$cur$token" else "$cur $token"
-                                        textSpans = adjustSpansForTextEdit(cur, inserted, textSpans)
-                                        textFieldValue = TextFieldValue(inserted, TextRange(inserted.length))
-                                    }
-                                ) {
-                                    Text(
-                                        text = "$token (${item.name})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Вставить переменную (показатели / вещи)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                    }
+
+                    // Extra conditional text blocks
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Доп. текстовые блоки (${extraTextBlocks.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Можно показывать по условию показателя или вещи.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                extraTextBlocks = extraTextBlocks + SceneTextBlock(
+                                    id = "blk_${System.currentTimeMillis() % 1000000}_${extraTextBlocks.size}"
+                                )
+                            },
+                            modifier = Modifier.testTag("add_text_block_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Блок", maxLines = 1)
+                        }
+                    }
+
+                    extraTextBlocks.forEachIndexed { bIdx, blk ->
+                        ExtraTextBlockCard(
+                            blockIndex = bIdx,
+                            block = blk,
+                            story = story,
+                            onUpdate = { updated ->
+                                extraTextBlocks = extraTextBlocks.toMutableList().also {
+                                    it[bIdx] = updated
+                                }
+                            },
+                            onDelete = {
+                                extraTextBlocks = extraTextBlocks.filterNot { it.id == blk.id }
+                            },
+                            onInsertVariable = {
+                                insertVarTarget = blk.id
+                            },
+                            onPickConditionVar = {
+                                conditionVarTarget = "block" to bIdx
+                            }
+                        )
                     }
                 }
             }
@@ -866,41 +961,99 @@ fun SceneEditorScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    val selectedBg = story.backgrounds.firstOrNull { it.id == backgroundId }
+                    val isNoBgSelected = backgroundId == NO_BACKGROUND_ID
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showBackgroundPicker = true }
+                            .testTag("scene_bg_picker_card")
                     ) {
-                        story.backgrounds.forEach { bg ->
-                            val selected = bg.id == backgroundId
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .width(134.dp)
-                                    .clickable { backgroundId = bg.id }
-                            ) {
-                                Column {
-                                    StoryImage(
-                                        assetKey = bg.assetKey,
-                                        kind = AssetKind.BACKGROUND,
-                                        mediaStore = mediaStore,
-                                        contentDescription = bg.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(76.dp)
-                                    )
-                                    Text(
-                                        text = bg.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(8.dp)
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isNoBgSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 72.dp, height = 54.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF0E0B1A)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.HideImage,
+                                        contentDescription = "Без фона",
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
+                            } else {
+                                StoryImage(
+                                    assetKey = selectedBg?.assetKey ?: story.coverKey,
+                                    kind = AssetKind.BACKGROUND,
+                                    mediaStore = mediaStore,
+                                    contentDescription = selectedBg?.name ?: "Обложка проекта",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 72.dp, height = 54.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when {
+                                        isNoBgSelected -> "Без фона"
+                                        selectedBg != null -> selectedBg.name
+                                        else -> "Фон не выбран (обложка)"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Нажмите для поиска по всем фонам (${story.backgrounds.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = "Выбрать фон",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showBackgroundPicker = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("open_bg_picker_button")
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Выбрать фон", maxLines = 1)
+                        }
+                        if (!isNoBgSelected) {
+                            OutlinedButton(
+                                onClick = { backgroundId = NO_BACKGROUND_ID },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("clear_bg_button")
+                            ) {
+                                Icon(Icons.Rounded.HideImage, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Без фона", maxLines = 1)
                             }
                         }
                     }
@@ -1411,30 +1564,58 @@ fun SceneEditorScreen(
                                     .padding(vertical = 6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                OutlinedTextField(
-                                    value = currentVal,
-                                    onValueChange = { raw ->
-                                        val cleaned = if (st.statType == StatType.NUMBER) {
-                                            raw.filter { c -> c.isDigit() || c == '-' }.take(8)
-                                        } else {
-                                            raw.take(80)
-                                        }
-                                        entryValues = if (cleaned.isBlank()) {
-                                            entryValues - st.id
-                                        } else {
-                                            entryValues + (st.id to cleaned)
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "${st.name} (\$${st.effectiveVarName()}) • ${st.statType.labelRu}",
-                                            color = accent
+                                if (st.statType == StatType.BOOLEAN) {
+                                    Text(
+                                        text = "${st.name} (\$${st.effectiveVarName()}) • Переключатель",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accent
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = currentVal.isBlank(),
+                                            onClick = { entryValues = entryValues - st.id },
+                                            label = { Text("Без изменений") }
                                         )
-                                    },
-                                    placeholder = { Text("Без изменений") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                        FilterChip(
+                                            selected = currentVal.isNotBlank() && parseBooleanStatValue(currentVal),
+                                            onClick = { entryValues = entryValues + (st.id to formatBooleanStatValue(true)) },
+                                            label = { Text("Да") }
+                                        )
+                                        FilterChip(
+                                            selected = currentVal.isNotBlank() && !parseBooleanStatValue(currentVal),
+                                            onClick = { entryValues = entryValues + (st.id to formatBooleanStatValue(false)) },
+                                            label = { Text("Нет") }
+                                        )
+                                    }
+                                } else {
+                                    OutlinedTextField(
+                                        value = currentVal,
+                                        onValueChange = { raw ->
+                                            val cleaned = if (st.statType == StatType.NUMBER) {
+                                                raw.filter { c -> c.isDigit() || c == '-' }.take(8)
+                                            } else {
+                                                raw.take(80)
+                                            }
+                                            entryValues = if (cleaned.isBlank()) {
+                                                entryValues - st.id
+                                            } else {
+                                                entryValues + (st.id to cleaned)
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "${st.name} (\$${st.effectiveVarName()}) • ${st.statType.labelRu}",
+                                                color = accent
+                                            )
+                                        },
+                                        placeholder = { Text("Без изменений") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
 
                                 if (hints.isNotEmpty()) {
                                     hints.forEach { hint ->
@@ -1607,59 +1788,71 @@ fun SceneEditorScreen(
                                 }
                                 if (ch.condition.type != ChoiceConditionType.NONE) {
                                     val needsItem = ch.condition.type == ChoiceConditionType.HAS_ITEM || ch.condition.type == ChoiceConditionType.NO_ITEM
+                                    val matchedStat = story.stats.firstOrNull {
+                                        it.id == ch.condition.targetVar ||
+                                            it.effectiveVarName().equals(ch.condition.targetVar.removePrefix("$"), ignoreCase = true)
+                                    }
+                                    val matchedItem = story.items.firstOrNull {
+                                        it.id == ch.condition.targetVar ||
+                                            it.effectiveVarName().equals(ch.condition.targetVar.removePrefix("$"), ignoreCase = true)
+                                    }
+                                    val condVarLabel = when {
+                                        matchedStat != null -> "${matchedStat.name} (\$${matchedStat.effectiveVarName()})"
+                                        matchedItem != null -> "${matchedItem.name} (\$${matchedItem.effectiveVarName()})"
+                                        ch.condition.targetVar.isNotBlank() -> "\$${ch.condition.targetVar.removePrefix("$")}"
+                                        else -> if (needsItem) "Выбрать вещь (поиск)…" else "Выбрать показатель / вещь (поиск)…"
+                                    }
                                     Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = if (needsItem) "Выберите вещь:" else "Выберите показатель или вещь:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    OutlinedButton(
+                                        onClick = { conditionVarTarget = "choice" to idx },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        if (!needsItem) {
-                                            story.stats.forEach { st ->
-                                                val v = st.effectiveVarName()
-                                                val sel = ch.condition.targetVar == st.id || ch.condition.targetVar.equals(v, ignoreCase = true)
-                                                FilterChip(
-                                                    selected = sel,
-                                                    onClick = {
-                                                        choices = choices.toMutableList().also {
-                                                            it[idx] = ch.copy(condition = ch.condition.copy(targetVar = v))
-                                                        }
-                                                    },
-                                                    label = { Text("\$$v (${st.name})") }
-                                                )
-                                            }
-                                        }
-                                        story.items.forEach { item ->
-                                            val v = item.effectiveVarName()
-                                            val sel = ch.condition.targetVar == item.id || ch.condition.targetVar.equals(v, ignoreCase = true)
-                                            FilterChip(
-                                                selected = sel,
-                                                onClick = {
-                                                    choices = choices.toMutableList().also {
-                                                        it[idx] = ch.copy(condition = ch.condition.copy(targetVar = v))
-                                                    }
-                                                },
-                                                label = { Text("\$$v (${item.name})") }
-                                            )
-                                        }
+                                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = condVarLabel,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
                                     if (!needsItem) {
                                         Spacer(Modifier.height(6.dp))
-                                        OutlinedTextField(
-                                            value = ch.condition.value,
-                                            onValueChange = { valStr ->
-                                                choices = choices.toMutableList().also {
-                                                    it[idx] = ch.copy(condition = ch.condition.copy(value = valStr.take(60)))
-                                                }
-                                            },
-                                            label = { Text("Значение для сравнения (напр. 50 или Алиса)") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
+                                        if (matchedStat?.statType == StatType.BOOLEAN) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                FilterChip(
+                                                    selected = parseBooleanStatValue(ch.condition.value),
+                                                    onClick = {
+                                                        choices = choices.toMutableList().also {
+                                                            it[idx] = ch.copy(condition = ch.condition.copy(value = "Да"))
+                                                        }
+                                                    },
+                                                    label = { Text("Да") }
+                                                )
+                                                FilterChip(
+                                                    selected = ch.condition.value.isNotBlank() && !parseBooleanStatValue(ch.condition.value),
+                                                    onClick = {
+                                                        choices = choices.toMutableList().also {
+                                                            it[idx] = ch.copy(condition = ch.condition.copy(value = "Нет"))
+                                                        }
+                                                    },
+                                                    label = { Text("Нет") }
+                                                )
+                                            }
+                                        } else {
+                                            OutlinedTextField(
+                                                value = ch.condition.value,
+                                                onValueChange = { valStr ->
+                                                    choices = choices.toMutableList().also {
+                                                        it[idx] = ch.copy(condition = ch.condition.copy(value = valStr.take(60)))
+                                                    }
+                                                },
+                                                label = { Text("Значение для сравнения (напр. 50 или Алиса)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                     }
                                     val condBadge = ch.condition.formatLabel(story)
                                     if (condBadge.isNotBlank()) {
@@ -1930,6 +2123,275 @@ fun SceneEditorScreen(
             },
             onDismiss = { inputScenePickerRole = null }
         )
+    }
+    if (showBackgroundPicker) {
+        BackgroundPickerDialog(
+            backgrounds = story.backgrounds,
+            selectedBackgroundId = backgroundId,
+            mediaStore = mediaStore,
+            onSelect = { chosenId ->
+                backgroundId = chosenId
+                showBackgroundPicker = false
+            },
+            onDismiss = { showBackgroundPicker = false }
+        )
+    }
+
+    insertVarTarget?.let { targetKey ->
+        VariablePickerDialog(
+            title = "Вставить переменную",
+            story = story,
+            mediaStore = mediaStore,
+            onSelect = { varToken, _ ->
+                val token = "\$$varToken"
+                if (targetKey == "main") {
+                    val cur = textFieldValue.text
+                    val s = minOf(textFieldValue.selection.start, textFieldValue.selection.end).coerceIn(0, cur.length)
+                    val e = maxOf(textFieldValue.selection.start, textFieldValue.selection.end).coerceIn(s, cur.length)
+                    val next = cur.replaceRange(s, e, token)
+                    textSpans = adjustSpansForTextEdit(cur, next, textSpans)
+                    textFieldValue = TextFieldValue(next, TextRange(s + token.length))
+                } else {
+                    extraTextBlocks = extraTextBlocks.map { blk ->
+                        if (blk.id == targetKey) {
+                            val cur = blk.text
+                            val next = if (cur.isEmpty() || cur.endsWith(" ")) "$cur$token" else "$cur $token"
+                            blk.copy(
+                                text = next,
+                                textSpans = adjustSpansForTextEdit(cur, next, blk.textSpans)
+                            )
+                        } else blk
+                    }
+                }
+                insertVarTarget = null
+            },
+            onDismiss = { insertVarTarget = null }
+        )
+    }
+
+    conditionVarTarget?.let { (role, idx) ->
+        val isChoice = role == "choice"
+        val curCondition = if (isChoice) choices.getOrNull(idx)?.condition else extraTextBlocks.getOrNull(idx)?.condition
+        if (curCondition != null) {
+            val needsItem = curCondition.type == ChoiceConditionType.HAS_ITEM || curCondition.type == ChoiceConditionType.NO_ITEM
+            VariablePickerDialog(
+                title = if (needsItem) "Выберите вещь" else "Переменная для условия",
+                story = story,
+                mediaStore = mediaStore,
+                selectedVar = curCondition.targetVar,
+                allowStats = !needsItem,
+                allowItems = true,
+                initialItemsTab = needsItem,
+                onSelect = { varToken, _ ->
+                    val matchedStat = story.stats.firstOrNull {
+                        it.effectiveVarName().equals(varToken, ignoreCase = true)
+                    }
+                    val nextValue = if (matchedStat?.statType == StatType.BOOLEAN && curCondition.value.isBlank()) {
+                        "Да"
+                    } else curCondition.value
+                    val updatedCond = curCondition.copy(targetVar = varToken, value = nextValue)
+                    if (isChoice) {
+                        choices = choices.toMutableList().also { list ->
+                            list.getOrNull(idx)?.let { list[idx] = it.copy(condition = updatedCond) }
+                        }
+                    } else {
+                        extraTextBlocks = extraTextBlocks.toMutableList().also { list ->
+                            list.getOrNull(idx)?.let { list[idx] = it.copy(condition = updatedCond) }
+                        }
+                    }
+                    conditionVarTarget = null
+                },
+                onDismiss = { conditionVarTarget = null }
+            )
+        } else {
+            conditionVarTarget = null
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExtraTextBlockCard(
+    blockIndex: Int,
+    block: SceneTextBlock,
+    story: StoryProject,
+    onUpdate: (SceneTextBlock) -> Unit,
+    onDelete: () -> Unit,
+    onInsertVariable: () -> Unit,
+    onPickConditionVar: () -> Unit
+) {
+    var localTfv by remember(block.id) { mutableStateOf(TextFieldValue(block.text)) }
+    LaunchedEffect(block.text) {
+        if (block.text != localTfv.text) {
+            localTfv = TextFieldValue(block.text, TextRange(block.text.length))
+        }
+    }
+
+    val selStart = minOf(localTfv.selection.start, localTfv.selection.end)
+    val selEnd = maxOf(localTfv.selection.start, localTfv.selection.end)
+    val hasSelection = selEnd > selStart
+    val activeStyle = remember(block.textSpans, selStart, selEnd, localTfv.text.length) {
+        getActiveStyleAtSelection(localTfv.text.length, block.textSpans, selStart, selEnd)
+    }
+    val richVisual = remember(block.textSpans) { RichTextVisualTransformation(block.textSpans) }
+
+    val needsItem = block.condition.type == ChoiceConditionType.HAS_ITEM || block.condition.type == ChoiceConditionType.NO_ITEM
+    val matchedStat = story.stats.firstOrNull {
+        it.id == block.condition.targetVar ||
+            it.effectiveVarName().equals(block.condition.targetVar.removePrefix("$"), ignoreCase = true)
+    }
+    val matchedItem = story.items.firstOrNull {
+        it.id == block.condition.targetVar ||
+            it.effectiveVarName().equals(block.condition.targetVar.removePrefix("$"), ignoreCase = true)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Блок текста #${blockIndex + 2}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = "Удалить блок",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FormatToggleButton(activeStyle.bold, hasSelection, Icons.Rounded.FormatBold, "Жирный", "blk_bold_$blockIndex") {
+                    onUpdate(block.copy(textSpans = applyStyleToRange(localTfv.text.length, block.textSpans, selStart, selEnd, toggleBold = true)))
+                }
+                FormatToggleButton(activeStyle.italic, hasSelection, Icons.Rounded.FormatItalic, "Курсив", "blk_italic_$blockIndex") {
+                    onUpdate(block.copy(textSpans = applyStyleToRange(localTfv.text.length, block.textSpans, selStart, selEnd, toggleItalic = true)))
+                }
+                FormatToggleButton(activeStyle.underline, hasSelection, Icons.Rounded.FormatUnderlined, "Подчёркнутый", "blk_under_$blockIndex") {
+                    onUpdate(block.copy(textSpans = applyStyleToRange(localTfv.text.length, block.textSpans, selStart, selEnd, toggleUnderline = true)))
+                }
+                FormatToggleButton(false, hasSelection, Icons.Rounded.FormatClear, "Сбросить стиль", "blk_clear_$blockIndex") {
+                    onUpdate(block.copy(textSpans = clearStylesInRange(localTfv.text.length, block.textSpans, selStart, selEnd)))
+                }
+            }
+
+            OutlinedTextField(
+                value = localTfv,
+                onValueChange = { next ->
+                    val nextSpans = if (next.text != localTfv.text) {
+                        adjustSpansForTextEdit(localTfv.text, next.text, block.textSpans)
+                    } else block.textSpans
+                    localTfv = next
+                    onUpdate(block.copy(text = next.text, textSpans = nextSpans))
+                },
+                visualTransformation = richVisual,
+                label = { Text("Текст дополнительного блока") },
+                minLines = 2,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (story.stats.isNotEmpty() || story.items.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = onInsertVariable,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Вставить переменную (поиск)", maxLines = 1)
+                }
+            }
+
+            Text(
+                text = "Условие показа этого блока:",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.tertiary
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ChoiceConditionType.entries.forEach { cType ->
+                    FilterChip(
+                        selected = block.condition.type == cType,
+                        onClick = { onUpdate(block.copy(condition = block.condition.copy(type = cType))) },
+                        label = { Text(cType.labelRu) }
+                    )
+                }
+            }
+
+            if (block.condition.type != ChoiceConditionType.NONE) {
+                val targetLabel = when {
+                    matchedStat != null -> "${matchedStat.name} (\$${matchedStat.effectiveVarName()})"
+                    matchedItem != null -> "${matchedItem.name} (\$${matchedItem.effectiveVarName()})"
+                    block.condition.targetVar.isNotBlank() -> "\$${block.condition.targetVar.removePrefix("$")}"
+                    else -> if (needsItem) "Выбрать вещь (поиск)…" else "Выбрать показатель / вещь (поиск)…"
+                }
+                OutlinedButton(
+                    onClick = onPickConditionVar,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(targetLabel, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
+                if (!needsItem) {
+                    if (matchedStat?.statType == StatType.BOOLEAN) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = parseBooleanStatValue(block.condition.value),
+                                onClick = { onUpdate(block.copy(condition = block.condition.copy(value = "Да"))) },
+                                label = { Text("Да") }
+                            )
+                            FilterChip(
+                                selected = block.condition.value.isNotBlank() && !parseBooleanStatValue(block.condition.value),
+                                onClick = { onUpdate(block.copy(condition = block.condition.copy(value = "Нет"))) },
+                                label = { Text("Нет") }
+                            )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = block.condition.value,
+                            onValueChange = { valStr ->
+                                onUpdate(block.copy(condition = block.condition.copy(value = valStr.take(60))))
+                            },
+                            label = { Text("Значение для сравнения") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                val ruleText = block.condition.formatLabel(story)
+                if (ruleText.isNotBlank()) {
+                    Text(
+                        text = "Правило: $ruleText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
+        }
     }
 }
 

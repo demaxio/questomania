@@ -385,6 +385,31 @@ class ProjectExporter(
                             })
                         }
                     })
+                    put("extraTextBlocks", JSONArray().apply {
+                        sc.extraTextBlocks.forEach { blk ->
+                            put(JSONObject().apply {
+                                put("id", blk.id)
+                                put("text", blk.text)
+                                put("textSpans", JSONArray().apply {
+                                    blk.textSpans.forEach { sp ->
+                                        put(JSONObject().apply {
+                                            put("start", sp.start)
+                                            put("end", sp.end)
+                                            put("bold", sp.bold)
+                                            put("italic", sp.italic)
+                                            put("underline", sp.underline)
+                                            put("colorHex", sp.colorHex)
+                                        })
+                                    }
+                                })
+                                put("condition", JSONObject().apply {
+                                    put("type", blk.condition.type.name)
+                                    put("targetVar", blk.condition.targetVar)
+                                    put("value", blk.condition.value)
+                                })
+                            })
+                        }
+                    })
                     put("slideFontId", sc.slideFontId)
                     put("backgroundId", sc.backgroundId)
                     put("backgroundFitMode", sc.backgroundFitMode.name)

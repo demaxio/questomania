@@ -45,12 +45,31 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.HideImage
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import com.example.data.MediaStoreManager
 import com.example.data.ValidationIssue
 import com.example.data.ValidationSeverity
 import com.example.data.findDuplicateVarOwner
 import com.example.data.findVariableUsages
 import com.example.data.normalizeVarToken
+import com.example.model.AssetKind
+import com.example.model.MediaAsset
+import com.example.model.NO_BACKGROUND_ID
+import com.example.model.StatType
 import com.example.model.StoryProject
+import com.example.ui.components.StoryImage
+import com.example.ui.components.parseHexColor
 
 @Composable
 fun ProjectValidationDialog(
@@ -368,3 +387,425 @@ fun VariableUsageDialog(
         }
     )
 }
+
+/**
+ * Searchable variable picker with two strictly separated tabs/lists:
+ * «Показатели» (stats) and «Вещи» (items).
+ */
+@Composable
+fun VariablePickerDialog(
+    title: String,
+    story: StoryProject,
+    mediaStore: MediaStoreManager? = null,
+    selectedVar: String = "",
+    allowStats: Boolean = true,
+    allowItems: Boolean = true,
+    initialItemsTab: Boolean = false,
+    onSelect: (varToken: String, isItem: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var showItemsTab by remember(allowStats, allowItems, initialItemsTab) {
+        mutableStateOf(
+            when {
+                !allowStats && allowItems -> true
+                allowStats && !allowItems -> false
+                else -> initialItemsTab
+            }
+        )
+    }
+
+    val q = query.trim().lowercase().removePrefix("$")
+    val filteredStats = remember(story.stats, q) {
+        if (q.isBlank()) story.stats
+        else story.stats.filter {
+            it.name.lowercase().contains(q) ||
+                it.effectiveVarName().lowercase().contains(q) ||
+                it.statType.labelRu.lowercase().contains(q)
+        }
+    }
+    val filteredItems = remember(story.items, q) {
+        if (q.isBlank()) story.items
+        else story.items.filter {
+            it.name.lowercase().contains(q) ||
+                it.effectiveVarName().lowercase().contains(q) ||
+                it.description.lowercase().contains(q)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Поиск по названию или \$имени", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("variable_picker_search")
+                )
+
+                if (allowStats && allowItems) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !showItemsTab,
+                            onClick = { showItemsTab = false },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text("Показатели (${filteredStats.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("variable_picker_tab_stats")
+                        )
+                        FilterChip(
+                            selected = showItemsTab,
+                            onClick = { showItemsTab = true },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = {
+                                Text("Вещи (${filteredItems.size})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("variable_picker_tab_items")
+                        )
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!showItemsTab && allowStats) {
+                        if (filteredStats.isEmpty()) {
+                            item {
+                                Text(
+                                    text = if (story.stats.isEmpty()) "Показатели ещё не добавлены." else "Показатели не найдены.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        } else {
+                            items(filteredStats, key = { "st_${it.id}" }) { st ->
+                                val tok = st.effectiveVarName()
+                                val isSelected = selectedVar == st.id ||
+                                    selectedVar.removePrefix("$").equals(tok, ignoreCase = true)
+                                val accent = parseHexColor(st.colorHex)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        if (isSelected) 2.dp else 1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary else accent.copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelect(tok, false) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(accent)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = st.name.ifBlank { tok },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val typeShort = when (st.statType) {
+                                                StatType.NUMBER -> "Число"
+                                                StatType.TEXT -> "Текст"
+                                                StatType.BOOLEAN -> "Да/Нет"
+                                            }
+                                            Text(
+                                                text = "\$$tok • $typeShort",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Icon(Icons.Rounded.Check, contentDescription = "Выбрано", tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (allowItems) {
+                        if (filteredItems.isEmpty()) {
+                            item {
+                                Text(
+                                    text = if (story.items.isEmpty()) "Вещи ещё не добавлены." else "Вещи не найдены.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        } else {
+                            items(filteredItems, key = { "it_${it.id}" }) { item ->
+                                val tok = item.effectiveVarName()
+                                val isSelected = selectedVar == item.id ||
+                                    selectedVar.removePrefix("$").equals(tok, ignoreCase = true)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                                    else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        if (isSelected) 2.dp else 1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelect(tok, true) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (mediaStore != null && item.imageKey.isNotBlank()) {
+                                            StoryImage(
+                                                assetKey = item.imageKey,
+                                                kind = AssetKind.ITEM,
+                                                mediaStore = mediaStore,
+                                                contentDescription = item.name,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Rounded.Inventory2,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.name.ifBlank { tok },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "\$$tok",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Icon(Icons.Rounded.Check, contentDescription = "Выбрано", tint = MaterialTheme.colorScheme.tertiary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
+/**
+ * Searchable background picker dialog with explicit «Без фона» option.
+ */
+@Composable
+fun BackgroundPickerDialog(
+    backgrounds: List<MediaAsset>,
+    selectedBackgroundId: String,
+    mediaStore: MediaStoreManager,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(backgrounds, query) {
+        val q = query.trim().lowercase()
+        if (q.isBlank()) backgrounds else backgrounds.filter { it.name.lowercase().contains(q) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = { Text("Выбор фона сцены", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Поиск фона по названию…", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Очистить")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("background_picker_search")
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (query.isBlank() || "без фона".contains(query.trim().lowercase())) {
+                        item(key = "__no_bg__") {
+                            val isSelected = selectedBackgroundId == NO_BACKGROUND_ID
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    if (isSelected) 2.dp else 1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(NO_BACKGROUND_ID) }
+                                    .testTag("bg_option_none")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 64.dp, height = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF0E0B1A)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.HideImage,
+                                            contentDescription = "Без фона",
+                                            tint = Color.White.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Без фона",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Чистый тёмный экран без картинки",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Выбрано", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    items(filtered, key = { it.id }) { bg ->
+                        val isSelected = bg.id == selectedBackgroundId
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                if (isSelected) 2.dp else 1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(bg.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StoryImage(
+                                    assetKey = bg.assetKey,
+                                    kind = AssetKind.BACKGROUND,
+                                    mediaStore = mediaStore,
+                                    contentDescription = bg.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 64.dp, height = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = bg.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isSelected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Выбрано", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                    }
+
+                    if (filtered.isEmpty() && query.isNotBlank() && !"без фона".contains(query.trim().lowercase())) {
+                        item {
+                            Text(
+                                text = "Фоны не найдены.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
